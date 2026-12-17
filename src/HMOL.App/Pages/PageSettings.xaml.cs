@@ -280,6 +280,7 @@ public partial class PageSettings : LauncherPage
         RefreshMusic();
         RefreshLayout();
         RefreshHomeMode();
+        RefreshHomeContentToggles();
         RefreshExtraWidgets();
         RefreshLook();
         RefreshAutoStart();
@@ -321,6 +322,7 @@ public partial class PageSettings : LauncherPage
         RefreshMusic();
         RefreshLayout();
         RefreshHomeMode();
+        RefreshHomeContentToggles();
         RefreshExtraWidgets();
         RefreshLook();
         RefreshAutoStart();
@@ -2270,6 +2272,47 @@ public partial class PageSettings : LauncherPage
         RefreshHomeMode();
 
         Log.Info(Loc.F("主页显示模式已切换为 {0}", mode));
+    }
+
+    // ————— 主页内容：新闻面板 —————
+
+    /// <summary>新闻面板的两个开关：普通模式一项、简洁模式一项。广告位固定展示，没有开关。</summary>
+    private void RefreshHomeContentToggles()
+    {
+        if (BtnShowNews is null) return;
+
+        SyncToggle(BtnShowNews, Loc.T("新闻面板"), SettingsStore.Current.ShowNewsPanel);
+        SyncToggle(BtnShowNewsSimple, Loc.T("简洁模式也显示新闻"), SettingsStore.Current.ShowNewsInSimpleMode);
+
+        static void SyncToggle(OutlineButton button, string name, bool on)
+        {
+            button.Content = $"{name}：{(on ? Loc.T("已开启") : Loc.T("已关闭"))}";
+            button.Tone = on ? ButtonTone.Solid : ButtonTone.Outline;
+        }
+    }
+
+    private void OnHomeContentToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag }) return;
+
+        switch (tag)
+        {
+            case "News":
+                SettingsStore.Current.ShowNewsPanel = !SettingsStore.Current.ShowNewsPanel;
+                break;
+
+            case "NewsSimple":
+                SettingsStore.Current.ShowNewsInSimpleMode = !SettingsStore.Current.ShowNewsInSimpleMode;
+                break;
+
+            default:
+                return;
+        }
+
+        SettingsStore.Save();
+        RefreshHomeContentToggles();
+
+        Log.Info(Loc.F("主页新闻面板开关已切换：{0}", tag));
     }
 
     // ————— 主页附加小组件（时钟 / 便签 / 快捷启动 / 音乐控制） —————

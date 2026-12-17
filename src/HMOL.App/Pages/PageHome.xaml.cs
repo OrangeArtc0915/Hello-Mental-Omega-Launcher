@@ -11,6 +11,7 @@ using HMOL.App.Layout;
 using HMOL.App.Services;
 using HMOL.App.Windows;
 using HMOL.Core.App;
+using HMOL.Core.Content;
 using HMOL.Core.Extensions;
 using HMOL.Core.Instances;
 using HMOL.Core.IO;
@@ -208,6 +209,13 @@ public partial class PageHome : LauncherPage
     private bool _weatherRunning;
     private bool _extensionsRunning;
 
+    /// <summary>新闻 / 广告正在拉取，避免连点刷新重复请求。</summary>
+    private bool _homeContentRunning;
+
+    /// <summary>最近一次拿到的新闻与广告（没有内容时为 null，用来决定面板显不显示）。</summary>
+    private NewsFeed? _newsFeed;
+    private AdFeed? _adFeed;
+
     /// <summary>扩展小组件的自动刷新定时器（扩展 ID → 定时器）。离开主页时全部停掉。</summary>
     private readonly Dictionary<string, DispatcherTimer> _extensionTimers = new(StringComparer.OrdinalIgnoreCase);
 
@@ -283,6 +291,9 @@ public partial class PageHome : LauncherPage
 
         // 扩展：先取数据再出卡。整个过程不阻塞界面，失败只落在各自的卡上
         _ = RefreshExtensionWidgetsAsync();
+
+        // 新闻 / 广告：走仓库 survive 分支的 news.md 与 ads.json，命中 30 分钟缓存时不发请求
+        _ = RefreshHomeContentAsync();
 
         PlayEnterAnimation();
     }
@@ -747,6 +758,47 @@ public partial class PageHome : LauncherPage
 
         ApplyWidgetVisibility();
         ApplyExtraWidgetVisibility(simple);
+        ApplyHomeContentVisibility(simple);
+
+        static Visibility Vis(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 新闻与广告的显隐。新闻按设置开关（普通模式与简洁模式各一项，内容为空时也不显示）；
+    /// 广告固定展示（远程还没配 ads.json 时显示占位），简洁模式下换成右下角浮层里的紧凑条。
+    /// </summary>
+    private void ApplyHomeContentVisibility(bool simple)
+    {
+        if (CardNews is null || CardAd is null) return;
+
+        var newsAllowed = simple
+            ? SettingsStore.Current.ShowNewsInSimpleMode
+            : SettingsStore.Current.ShowNewsPanel;
+
+        var newsVisible = newsAllowed && (_newsFeed?.HasContent ?? false) && LayoutVisible("home_news");
+        var adVisible = LayoutVisible("home_ad");
+
+        CardNews.Visibility = Vis(newsVisible);
+        CardAd.Visibility = Vis(!simple && adVisible);
+
+        // 默认模式：新闻头条条与广告细条并排在最后一行（新闻占左 2/3、广告占右 1/3），
+        // 两块都是一行高，几乎不增加页面高度；只剩一块时让它占满整行，免得旁边空出一大块。
+        var adInFlow = !simple && adVisible;
+
+        Grid.SetRow(CardNews, simple ? 1 : 5);
+        Grid.SetColumn(CardNews, 0);
+        Grid.SetColumnSpan(CardNews, adInFlow ? 1 : 3);
+
+        Grid.SetRow(CardAd, 5);
+        Grid.SetColumn(CardAd, newsVisible ? 2 : 0);
+        Grid.SetColumnSpan(CardAd, newsVisible ? 1 : 3);
+
+        // 简洁模式的广告走右下角浮层里的紧凑条：流式卡片在那个布局下会被启动浮层压住
+        CardAdSimple.Visibility = Vis(simple && adVisible);
+        SyncSimpleAd();
+
+        CardNews.VerticalAlignment = VerticalAlignment.Top;
+        CardAd.VerticalAlignment = VerticalAlignment.Top;
 
         static Visibility Vis(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -759,6 +811,11 @@ public partial class PageHome : LauncherPage
         CardClock.Visibility = Vis(!simple && extras.Clock && LayoutVisible("home_clock"));
         CardMemo.Visibility = Vis(!simple && extras.Memo && LayoutVisible("home_memo"));
         CardMusicWidget.Visibility = Vis(!simple && extras.Music && LayoutVisible("home_music"));
+
+        // 三个都关着时整块收起：否则它的 10px 上外边距会在默认模式里白占一行
+        GrdExtras.Visibility = Vis(CardClock.Visibility == Visibility.Visible
+                                   || CardMemo.Visibility == Visibility.Visible
+                                   || CardMusicWidget.Visibility == Visibility.Visible);
 
         static Visibility Vis(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -1194,6 +1251,113 @@ public partial class PageHome : LauncherPage
             CalDays.Opacity = v;
             offset.X = from * (1 - v);
         });
+    }
+
+    // ————— 主页内容：新闻头条条与广告位 —————
+
+    /// <summary>点新闻头条条：弹出全文窗口；窗口里刷新过的话，把最新的那份同步回头条。</summary>
+    private void OnNewsBarClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_newsFeed is not { HasContent: true } feed) return;
+
+        var window = new NewsWindow(feed) { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+
+        if (ReferenceEquals(window.Feed, feed)) return;
+
+        // 窗口里点过刷新：缓存已由 HomeContent 落盘，这里只需把头条换掉
+        ApplyNews(window.Feed);
+    }
+
+    /// <summary>
+    /// 拉取新闻（news.md）与广告（ads.json）。两个请求并行发出，任何一个失败都只影响自己那块；
+    /// 内容为空时对应面板直接收起来，不在主页留一张空卡。
+    /// </summary>
+    private async Task RefreshHomeContentAsync(bool force = false)
+    {
+        if (_homeContentRunning || CardNews is null) return;
+
+        _homeContentRunning = true;
+
+        try
+        {
+            var source = SettingsStore.Current.LauncherUpdateSource;
+
+            var newsTask = HomeContent.GetNewsAsync(source, force);
+            var adsTask = HomeContent.GetAdsAsync(source, force);
+
+            ApplyNews(await newsTask);
+            ApplyAds(await adsTask);
+        }
+        catch (Exception ex)
+        {
+            // 新闻与广告都是锦上添花，出问题只记日志，绝不能让主页崩掉
+            Log.Info(Loc.F("刷新主页新闻 / 广告失败：{0}", ex.Message));
+        }
+        finally
+        {
+            _homeContentRunning = false;
+        }
+    }
+
+    /// <summary>刷新折叠条上的头条文案。全文不在这里渲染，点开窗口时才画。</summary>
+    private void ApplyNews(NewsFeed feed)
+    {
+        _newsFeed = feed;
+
+        if (LabNewsHeadline is null) return;
+
+        LabNewsHeadline.Text = feed.HasContent
+            ? MarkdownLite.FirstHeadline(feed.Markdown)
+            : string.Empty;
+
+        CardNews.ToolTip = feed.HasContent ? Loc.T("点击查看全文") : null;
+
+        ApplyVisibility();
+    }
+
+    /// <summary>刷新广告细条：默认模式只展示第一条（整条可点），简洁模式同步到右下角浮层。</summary>
+    private void ApplyAds(AdFeed feed)
+    {
+        _adFeed = feed;
+
+        // 远程还没配 ads.json 时显示占位：广告位固定展示，不能整块消失
+        var ad = feed.Items.FirstOrDefault() ?? HomeContent.PlaceholderAd;
+
+        if (LabAdTitle is not null)
+        {
+            LabAdTitle.Text = ad.Title;
+            CardAd.Tag = ad;
+            CardAd.ToolTip = ad.LinkUrl.Length > 0
+                ? (ad.Subtitle.Length > 0 ? $"{ad.Subtitle}\n{ad.LinkUrl}" : ad.LinkUrl)
+                : ad.Subtitle;
+        }
+
+        ApplyVisibility();
+    }
+
+    /// <summary>简洁模式浮层里的紧凑广告：内容与广告位同源，只取第一条（没有远程内容时用占位）。</summary>
+    private void SyncSimpleAd()
+    {
+        if (CardAdSimple is null) return;
+
+        var ad = _adFeed?.Items.FirstOrDefault() ?? HomeContent.PlaceholderAd;
+
+        LabAdSimpleTitle.Text = ad.Title;
+        LabAdSimpleSubtitle.Text = ad.Subtitle;
+        LabAdSimpleSubtitle.Visibility = ad.Subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        CardAdSimple.ToolTip = ad.LinkUrl.Length > 0 ? ad.LinkUrl : null;
+        CardAdSimple.Tag = ad;
+    }
+
+    private void OnAdClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: AdItem ad }) return;
+        if (ad.LinkUrl.Length == 0) return;
+
+        try { ShellHelper.OpenUrl(ad.LinkUrl); }
+        catch (Exception ex) { Log.Info(Loc.F("打开广告链接失败：{0}（{1}）", ad.LinkUrl, ex.Message)); }
     }
 
     // ————— 小组件：现实天气 —————

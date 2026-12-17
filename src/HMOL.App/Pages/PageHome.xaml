@@ -47,8 +47,8 @@
             v1.6.x 收尾公告：常驻在主页最上方，不参与主页自由定位，也不进布局方案。
         -->
         <Border Grid.Row="0"
-                Margin="24,16,24,0"
-                Padding="12,10"
+                Margin="24,10,24,0"
+                Padding="12,7"
                 Background="{DynamicResource Accent.Faint}"
                 CornerRadius="{DynamicResource Radius.Item}">
             <Grid>
@@ -76,7 +76,7 @@
 
         <ScrollViewer x:Name="ScrollHome"
                   Grid.Row="1"
-                  Margin="0,16,0,12"
+                  Margin="0,12,0,6"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
         <!--
@@ -94,6 +94,8 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <!-- 第 5 行：新闻头条条与广告细条（默认模式并排一条，几乎不增加页面高度） -->
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="1.5*" />
@@ -107,7 +109,7 @@
                        Grid.ColumnSpan="3"
                        Padding="0"
                        HasHoverEffect="False">
-                <Grid Height="84">
+                <Grid Height="76">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -214,7 +216,7 @@
                 三块永远排在一行且不会被裁切。扩展卡用等分栅格（每行 3 张）跟着同一套宽度走，
                 窄窗口下与上面三块一起等比收缩、自动换到下一行。
             -->
-            <Grid x:Name="GrdWidgets" Grid.Row="3" Grid.ColumnSpan="3" Margin="0,10,0,0">
+            <Grid x:Name="GrdWidgets" Grid.Row="3" Grid.ColumnSpan="3" Margin="0,6,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="ColWidgetCalendar" Width="1.1*" />
                     <ColumnDefinition x:Name="ColWidgetGap1" Width="12" />
@@ -457,9 +459,14 @@
                                        Foreground="{DynamicResource Text.Tertiary}" />
                         </Grid>
 
+                        <!--
+                            限高：默认 4 个站点原本会把整张卡撑到 240，比日历 / 天气高出约 50px，
+                            连带把整页顶出默认窗口。限高后与另两张卡大致等高，多出来的站点在卡内滚动。
+                        -->
                         <ScrollViewer x:Name="ScrollSites"
                                       Grid.Row="1"
                                       Margin="0,8,0,0"
+                                      MaxHeight="138"
                                       HorizontalScrollBarVisibility="Disabled"
                                       VerticalScrollBarVisibility="Auto">
                             <ItemsControl x:Name="PanSites" IsTabStop="False">
@@ -937,6 +944,7 @@
                                Grid.Row="1"
                                Grid.Column="0"
                                Title="{loc:T '当前实例'}"
+                               Padding="16,8,16,12"
                                MouseEnter="OnCardEnter"
                                MouseLeave="OnCardLeave">
                     <Grid>
@@ -983,7 +991,7 @@
                             </Border>
                         </StackPanel>
 
-                        <Grid Grid.Row="1" Margin="0,9,0,0">
+                        <Grid Grid.Row="1" Margin="0,7,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -1007,20 +1015,20 @@
 
                         <TextBlock x:Name="LabSummary"
                                    Grid.Row="2"
-                                   Margin="0,5,0,0"
+                                   Margin="0,4,0,0"
                                    FontSize="12"
                                    Foreground="{DynamicResource Text.Secondary}"
                                    TextWrapping="Wrap" />
 
                         <TextBlock x:Name="LabNote"
                                    Grid.Row="3"
-                                   Margin="0,6,0,0"
+                                   Margin="0,5,0,0"
                                    FontSize="11.5"
                                    Foreground="{DynamicResource Text.Tertiary}"
                                    TextWrapping="Wrap" />
 
                         <!-- 上次启动时间：随实例落盘，重启程序后仍在 -->
-                        <Grid Grid.Row="4" Margin="0,6,0,0">
+                        <Grid Grid.Row="4" Margin="0,5,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -1044,7 +1052,7 @@
 
                         <c:OutlineButton x:Name="BtnLaunch"
                                          Grid.Row="6"
-                                         Height="44"
+                                         Height="40"
                                          HorizontalAlignment="Stretch"
                                          HorizontalContentAlignment="Center"
                                          Tone="Solid"
@@ -1082,6 +1090,7 @@
                                Grid.Row="1"
                                Grid.Column="2"
                                Title="{loc:T '切换实例'}"
+                               Padding="16,8,16,12"
                                MouseEnter="OnCardEnter"
                                MouseLeave="OnCardLeave">
                     <Grid>
@@ -1200,8 +1209,8 @@
                         Grid.Row="2"
                         Grid.Column="0"
                         Grid.ColumnSpan="3"
-                        Margin="0,10,0,0"
-                        Padding="12,9"
+                        Margin="0,6,0,0"
+                        Padding="10,6"
                         Background="{DynamicResource Accent.Faint}"
                         CornerRadius="{DynamicResource Radius.Item}">
                     <Grid>
@@ -1228,13 +1237,122 @@
                 </Border>
 
             <!--
+                ④ 新闻头条条：内容来自仓库 survive 分支的 news.md，改文件即可更新，不用发新版本。
+                默认模式只占一行（「新闻」+ 头条标题 + 「展开」），点开弹窗看全文 ——
+                用整张面板会把默认模式撑得必须往下滚，所以折叠成头条条。
+            -->
+            <c:SurfaceCard x:Name="CardNews"
+                           Grid.Row="5"
+                           Grid.Column="0"
+                           Margin="0,6,0,0"
+                           Padding="0"
+                           HasHoverEffect="True"
+                           Cursor="Hand"
+                           ToolTip="{loc:T '点击查看全文'}"
+                           MouseLeftButtonUp="OnNewsBarClick">
+                <Grid Height="36" Margin="12,0,12,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <svg:SvgIcon Grid.Column="0"
+                                 Width="14"
+                                 Height="14"
+                                 VerticalAlignment="Center"
+                                 Icon="lucide/scroll-text"
+                                 IconBrush="{DynamicResource Accent.Base}" />
+
+                    <TextBlock Grid.Column="1"
+                               Margin="7,0,0,0"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '新闻'}" />
+
+                    <TextBlock x:Name="LabNewsHeadline"
+                               Grid.Column="2"
+                               Margin="10,0,10,0"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <StackPanel Grid.Column="3"
+                                VerticalAlignment="Center"
+                                Orientation="Horizontal">
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource Accent.Base}"
+                                   Text="{loc:T '展开'}" />
+                        <svg:SvgIcon Width="12"
+                                     Height="12"
+                                     Margin="1,0,0,0"
+                                     VerticalAlignment="Center"
+                                     Icon="lucide/chevron-right"
+                                     IconBrush="{DynamicResource Accent.Base}" />
+                    </StackPanel>
+                </Grid>
+            </c:SurfaceCard>
+
+            <!--
+                ⑤ 广告位：内容来自仓库 survive 分支的 ads.json（JSON 里写标题 / 副标题 / 图片 / 链接）。
+                默认模式只占一行细条（角标 + 标题 + 跳转图标），整条可点；简洁模式收进右下角浮层。
+                固定展示：布局编辑器里可以挪位置与改大小，但不提供「隐藏」。
+            -->
+            <c:SurfaceCard x:Name="CardAd"
+                           Grid.Row="5"
+                           Grid.Column="2"
+                           Margin="0,6,0,0"
+                           Padding="0"
+                           HasHoverEffect="False"
+                           Cursor="Hand"
+                           MouseLeftButtonUp="OnAdClick">
+                <Grid Height="36" Margin="12,0,12,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Padding="5,1"
+                            VerticalAlignment="Center"
+                            Background="{DynamicResource Accent.Faint}"
+                            CornerRadius="4">
+                        <TextBlock FontSize="9.5"
+                                   Foreground="{DynamicResource Accent.Base}"
+                                   Text="{loc:T '广告'}" />
+                    </Border>
+
+                    <TextBlock x:Name="LabAdTitle"
+                               Grid.Column="1"
+                               Margin="8,0,8,0"
+                               VerticalAlignment="Center"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <svg:SvgIcon Grid.Column="2"
+                                 Width="12"
+                                 Height="12"
+                                 VerticalAlignment="Center"
+                                 Icon="lucide/external-link"
+                                 IconBrush="{DynamicResource Text.Tertiary}" />
+                </Grid>
+            </c:SurfaceCard>
+
+            <!--
                 简洁模式浮层：整页只留这一块——右下角一个「启动游戏」按钮，旁边一个小箭头
-                点开实例列表直接切换。放在内容栅格里（跨四行、右下对齐），因此不必改动页面结构；
+                点开实例列表直接切换。放在内容栅格里（跨六行、右下对齐），因此不必改动页面结构；
                 内容装得下时它正好贴着可视区右下角，其余区域全部留空，以便尽量露出背景图。
             -->
             <Border x:Name="PanSimple"
                     Grid.Row="0"
-                    Grid.RowSpan="5"
+                    Grid.RowSpan="6"
                     Grid.Column="0"
                     Grid.ColumnSpan="3"
                     Padding="12,10"
@@ -1244,6 +1362,44 @@
                     CornerRadius="{DynamicResource Radius.Card}"
                     Visibility="Collapsed">
                 <StackPanel>
+                    <!-- 简洁模式下的广告位：与普通模式同源，只取第一条；固定展示，不能关闭 -->
+                    <Border x:Name="CardAdSimple"
+                            MaxWidth="320"
+                            Margin="0,0,0,8"
+                            Padding="9,7"
+                            Background="{DynamicResource Surface.Sunken}"
+                            BorderBrush="{DynamicResource Border.Default}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource Radius.Item}"
+                            Cursor="Hand"
+                            MouseLeftButtonUp="OnAdClick"
+                            Visibility="Collapsed">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Border Padding="5,1"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource Accent.Faint}"
+                                        CornerRadius="4">
+                                    <TextBlock FontSize="9.5"
+                                               Foreground="{DynamicResource Accent.Base}"
+                                               Text="{loc:T '广告'}" />
+                                </Border>
+                                <TextBlock x:Name="LabAdSimpleTitle"
+                                           Margin="6,0,0,0"
+                                           VerticalAlignment="Center"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock x:Name="LabAdSimpleSubtitle"
+                                       Margin="0,3,0,0"
+                                       FontSize="10.5"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Border>
+
                     <TextBlock x:Name="LabSimpleInstance"
                                MaxWidth="240"
                                Margin="2,0,0,0"

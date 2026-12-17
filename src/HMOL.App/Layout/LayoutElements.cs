@@ -113,6 +113,12 @@ public static class HomeLayoutElements
             CanHide: true, DefaultRect: new HomeDefaultRect(35, 78, 30, 20)),
         new("home_music", Loc.T("音乐控制小组件"), "lucide/music", GroupHome, "CardMusicWidget", StageName,
             CanHide: true, DefaultRect: new HomeDefaultRect(67, 78, 31, 20)),
+        // 新闻与广告都是远程内容（survive 分支的 news.md / ads.json），改内容不用发版
+        new("home_news", Loc.T("新闻面板"), "lucide/scroll-text", GroupHome, "CardNews", StageName,
+            CanHide: true, DefaultRect: new HomeDefaultRect(2, 90, 57, 7)),
+        // 广告位固定展示：布局里可以挪位置、改大小，但不给「隐藏」，以免把广告藏没了
+        new("home_ad", Loc.T("广告位"), "lucide/sparkles", GroupHome, "CardAd", StageName,
+            CanHide: false, DefaultRect: new HomeDefaultRect(61, 90, 37, 7)),
     ];
 
     public static IReadOnlyList<string> Ids => All.Select(info => info.Id).ToArray();

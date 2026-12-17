@@ -1463,6 +1463,28 @@
                                TextWrapping="Wrap"
                                Text="{loc:T '简洁模式：像 HMCL，主页只保留右下角一个「启动游戏」按钮，旁边的小箭头可切换实例；其余区域留空，尽可能露出背景图。此模式下「界面布局」里的自由定位与主页小组件不再生效。'}" />
 
+                    <!-- 主页内容：新闻面板的显隐（广告位固定展示，不提供开关） -->
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '主页内容'}" />
+
+                    <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+                        <c:OutlineButton x:Name="BtnShowNews"
+                                         Tag="News"
+                                         Click="OnHomeContentToggleClick" />
+                        <c:OutlineButton x:Name="BtnShowNewsSimple"
+                                         Margin="8,0,0,0"
+                                         Tag="NewsSimple"
+                                         Click="OnHomeContentToggleClick" />
+                    </StackPanel>
+
+                    <TextBlock Margin="0,8,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '新闻与广告都从仓库 survive 分支的 news.md / ads.json 自动同步，改内容不用发新版本。广告位固定展示，不提供关闭。'}" />
+
                     <!-- 附加小组件：打开后出现在主页，可在布局编辑器里自由摆放 -->
                     <TextBlock Margin="0,16,0,0"
                                FontSize="12"

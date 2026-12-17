@@ -285,6 +285,15 @@ public sealed class Settings
     /// <summary>主页显示模式。旧配置文件里没有这个字段时按默认（完整主页）处理。</summary>
     public HomeMode HomeMode { get; set; } = HomeMode.Default;
 
+    /// <summary>
+    /// 默认模式下是否显示新闻面板。内容是仓库 <c>survive</c> 分支的 <c>news.md</c>，
+    /// 由启动器自动同步（见 <c>HMOL.Core.Content.HomeContent</c>）。
+    /// </summary>
+    public bool ShowNewsPanel { get; set; } = true;
+
+    /// <summary>简洁模式下是否也显示新闻面板。默认关闭：简洁模式以尽量露出背景图为主。</summary>
+    public bool ShowNewsInSimpleMode { get; set; }
+
     /// <summary>主页小组件（日历 / 天气 / 常用网站）的显隐。</summary>
     public HomeWidgetSettings HomeWidgets { get; set; } = new();
 
