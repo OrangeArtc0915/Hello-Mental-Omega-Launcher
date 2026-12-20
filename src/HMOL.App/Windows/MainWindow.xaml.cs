@@ -82,6 +82,9 @@ public partial class MainWindow : Window
     /// <summary>用户明确要求退出（托盘菜单 / 程序自身收尾），此时才允许真正关闭窗口。</summary>
     private bool _exitRequested;
 
+    /// <summary>背景音乐是被「游戏启动」临时暂停的：游戏退出后要接着放。</summary>
+    private bool _bgmPausedForGame;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -167,6 +170,7 @@ public partial class MainWindow : Window
         {
             ThemeService.ThemeChanged -= ApplyBackground;
             Loc.Changed -= OnLanguageChanged;
+            GameSessionHub.StateChanged -= OnGameSessionStateChanged;
         };
 
         // 关闭按钮按托盘策略走：托盘可用时只收起窗口，真正退出由托盘菜单决定
@@ -179,6 +183,9 @@ public partial class MainWindow : Window
         // 最小化或收起到托盘时停掉背景里的动图与视频，别白烧 CPU；回到前台再恢复
         StateChanged += (_, _) => UpdateBackgroundPause();
         IsVisibleChanged += (_, _) => UpdateBackgroundPause();
+
+        // 游戏启动后把背景视频与背景音乐也停掉，把 CPU / GPU 让给游戏；退出后再恢复
+        GameSessionHub.StateChanged += OnGameSessionStateChanged;
     }
 
     /// <summary>
@@ -312,25 +319,29 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 弹窗问用户这次要「最小化到托盘」还是「直接退出」。
+    /// 勾选「下次默认这样」会把本次选择固定下来（设置页里的三个选项依然可改）。
     /// 关掉弹窗（点右上角 × 或 Esc）视为取消，主窗口保持打开。
     /// </summary>
     private void AskThenApplyCloseAction()
     {
-        var choice = ChoiceWindow.Ask(this,
+        var (choice, remember) = ChoiceWindow.AskWithRemember(this,
             Loc.T("关闭 HMOL"),
             Loc.T("要把 HMOL 最小化到系统托盘（继续在后台运行），还是直接退出？"),
-            Loc.T("不想每次都问，可在「设置 → 窗口与音效」里把这一项固定成其中一种。"),
+            Loc.T("勾选「下次默认这样」会记住本次选择，之后可在「设置 → 窗口与音效」里改回或换一种。"),
             DialogIcon.Question,
+            Loc.T("下次默认这样"),
             new ChoiceOption(Loc.T("最小化到托盘"), "tray"),
             new ChoiceOption(Loc.T("直接退出"), "exit", ButtonTone.Solid));
 
         switch (choice)
         {
             case "tray":
+                if (remember) SetCloseAction(CloseAction.MinimizeToTray);
                 MinimizeToTray();
                 break;
 
             case "exit":
+                if (remember) SetCloseAction(CloseAction.Exit);
                 ScheduleExitWithSound();
                 break;
 
@@ -338,9 +349,48 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>记住关闭行为（下次点 × 不再询问）。</summary>
+    private static void SetCloseAction(CloseAction action)
+    {
+        if (SettingsStore.Current.CloseAction == action) return;
+
+        SettingsStore.Current.CloseAction = action;
+        SettingsStore.Save();
+    }
+
     /// <summary>收起到托盘只是 <c>Hide()</c>，WindowState 仍是 Normal，必须连可见性一起判断。</summary>
     private void UpdateBackgroundPause()
-        => BackgroundView.SetPaused(WindowState == WindowState.Minimized || !IsVisible);
+        => BackgroundView.SetPaused(WindowState == WindowState.Minimized || !IsVisible || GameSessionHub.IsRunning);
+
+    /// <summary>游戏进程状态变化可能在后台线程触发，切回 UI 线程再改资源状态。</summary>
+    private void OnGameSessionStateChanged()
+    {
+        if (Dispatcher.CheckAccess()) SyncGameResourcePause();
+        else Dispatcher.InvokeAsync(SyncGameResourcePause);
+    }
+
+    /// <summary>游戏运行时暂停背景视频与背景音乐，退出后恢复（只恢复自己暂停过的那一份）。</summary>
+    private void SyncGameResourcePause()
+    {
+        UpdateBackgroundPause();
+
+        if (GameSessionHub.IsRunning)
+        {
+            if (BgmPlayer.IsPlaying)
+            {
+                _bgmPausedForGame = true;
+                BgmPlayer.Pause();
+            }
+
+            return;
+        }
+
+        if (!_bgmPausedForGame) return;
+
+        _bgmPausedForGame = false;
+
+        if (SettingsStore.Current.Bgm.Enabled) BgmPlayer.Resume();
+    }
 
     /// <summary>收起到系统托盘：取消本次关闭，只把窗口藏起来，程序继续在后台运行。</summary>
     private void MinimizeToTray()

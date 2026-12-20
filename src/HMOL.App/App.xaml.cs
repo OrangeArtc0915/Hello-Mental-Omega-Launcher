@@ -346,7 +346,7 @@ public partial class App : Application
     /// 托盘里的启动 / 停止。多版本实例要先选版本，这时把主窗口叫出来再弹选择框，
     /// 免得选择框挂在一个看不见的宿主窗口上。
     /// </summary>
-    private static void ToggleLaunch(MainWindow window)
+    private static async void ToggleLaunch(MainWindow window)
     {
         if (GameSessionHub.IsRunning)
         {
@@ -359,9 +359,11 @@ public partial class App : Application
 
         if (instance.HasMultipleVersions) ShowMainWindow(window);
 
-        if (GameSessionHub.TryLaunchPicked(window, instance, out var error) || error is null) return;
+        var (started, error) = await GameSessionHub.TryLaunchPickedAsync(window, instance);
+        if (started || error is null) return;
 
-        ChoiceWindow.Warn(window, Loc.T("启动游戏"), error);
+        // 托盘回调不一定带 WPF 同步上下文，弹窗切回界面线程再弹
+        window.Dispatcher.Invoke(() => ChoiceWindow.Warn(window, Loc.T("启动游戏"), error));
     }
 
     /// <summary>

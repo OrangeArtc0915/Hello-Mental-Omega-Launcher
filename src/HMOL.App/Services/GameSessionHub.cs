@@ -42,6 +42,30 @@ internal static class GameSessionHub
 
         if (!instance.HasMultipleVersions) return TryLaunch(instance, out error);
 
+        var version = PickVersion(owner, instance);
+
+        return version is not null && TryLaunchVersion(instance, version, out error);
+    }
+
+    /// <summary>
+    /// 异步启动入口：版本选择仍在界面线程完成，写盘与拉起进程放到后台线程，
+    /// 点击后界面能立刻刷新出「正在启动…」而不被卡住。
+    /// 返回 <c>(false, null)</c> 表示用户取消了版本选择。
+    /// </summary>
+    public static Task<(bool Started, string? Error)> TryLaunchPickedAsync(Window? owner, GameInstance instance)
+    {
+        if (!instance.HasMultipleVersions)
+            return Task.Run(() => LaunchOnWorker(instance, instance.Executable, null));
+
+        var version = PickVersion(owner, instance);
+        if (version is null) return Task.FromResult<(bool, string?)>((false, null));
+
+        return Task.Run(() => LaunchOnWorker(instance, version.Executable, version.DisplayName));
+    }
+
+    /// <summary>弹出多版本选择框；取消（或找不到对应版本）返回 null。</summary>
+    private static InstanceVersion? PickVersion(Window? owner, GameInstance instance)
+    {
         // 按钮文字用版本名（用户起的名字），细节里补上各自的可执行文件名
         var options = instance.Versions
             .Select(item => new ChoiceOption(item.DisplayName, item.Executable))
@@ -57,13 +81,15 @@ internal static class GameSessionHub
             Loc.F("「{0}」配了多个版本，启动前先选一个。", instance.Name),
             detail, options);
 
-        if (picked is null || picked == Cancel) return false;
+        if (picked is null || picked == Cancel) return null;
 
-        var version = instance.Versions.FirstOrDefault(item =>
+        return instance.Versions.FirstOrDefault(item =>
             string.Equals(item.Executable, picked, StringComparison.OrdinalIgnoreCase));
-
-        return version is not null && TryLaunchVersion(instance, version, out error);
     }
+
+    /// <summary>后台线程上的实际启动；失败原因照常交给调用方弹窗。</summary>
+    private static (bool Started, string? Error) LaunchOnWorker(GameInstance instance, string? executable, string? versionName)
+        => TryLaunchExecutable(instance, executable, versionName, out var error) ? (true, null) : (false, error);
 
     /// <summary>取消按钮的标识值。</summary>
     private const string Cancel = "cancel";

@@ -395,7 +395,7 @@ public partial class PageInstances : LauncherPage
         RefreshInstances();
     }
 
-    private void OnLaunchClick(object sender, RoutedEventArgs e)
+    private async void OnLaunchClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: GameInstance instance }) return;
 
@@ -406,7 +406,8 @@ public partial class PageInstances : LauncherPage
         }
 
         // 同文件夹多实例时这里会先弹「选哪个版本」；用户取消时 error 为空，不当失败处理
-        if (!GameSessionHub.TryLaunchPicked(Window.GetWindow(this), instance, out var error))
+        var (started, error) = await GameSessionHub.TryLaunchPickedAsync(Window.GetWindow(this), instance);
+        if (!started)
         {
             if (error is null) return;
 

@@ -176,6 +176,14 @@ internal static class BgmPlayer
             return;
         }
 
+        Resume();
+    }
+
+    /// <summary>从暂停处继续播放（不重新解码）；没有载入过曲目时按设置重新开始。</summary>
+    public static void Resume()
+    {
+        if (_playing) return;
+
         // 暂停后继续：解码器与输出都还开着，直接接着放，不重新解码
         if (_output is not null && _reader is not null)
         {

@@ -1065,6 +1065,7 @@ public partial class PageHome : LauncherPage
 
         var instance = InstanceManager.Current;
         var running = GameSessionHub.IsRunning;
+        var starting = _launching && !running;
 
         if (running)
         {
@@ -1075,20 +1076,25 @@ public partial class PageHome : LauncherPage
         {
             StopPulse();
 
-            if (instance is { IsValid: true }) SetState(Loc.T("就绪"), "Accent.Base", "Accent.Faint", "Status.Success");
+            if (starting) SetState(Loc.T("启动中"), "Accent.Base", "Accent.Faint", "Accent.Base");
+            else if (instance is { IsValid: true }) SetState(Loc.T("就绪"), "Accent.Base", "Accent.Faint", "Status.Success");
             else SetState(Loc.T("目录不可用"), "Status.Danger", "Status.DangerSoft", "Status.Danger");
         }
 
-        LabLaunch.Text = running ? Loc.T("停止游戏") : Loc.T("启动游戏");
+        LabLaunch.Text = running
+            ? Loc.T("停止游戏")
+            : starting ? Loc.T("正在启动…") : Loc.T("启动游戏");
         IconLaunch.Icon = running ? "lucide/square" : "lucide/play";
         BtnLaunch.Tone = running ? ButtonTone.Danger : ButtonTone.Solid;
         BtnLaunch.IsEnabled = running || (instance is { IsValid: true } && !_launching);
 
         var hint = running
             ? Loc.T("游戏正在运行，修改插件包前建议先关闭游戏。")
-            : instance is { IsValid: true, ExecutablePath: null }
-                ? Loc.T("目录有效但未找到游戏主程序，启动会失败，请检查游戏文件是否完整。")
-                : instance is null ? Loc.T("没有可启动的实例。") : string.Empty;
+            : starting
+                ? string.Empty
+                : instance is { IsValid: true, ExecutablePath: null }
+                    ? Loc.T("目录有效但未找到游戏主程序，启动会失败，请检查游戏文件是否完整。")
+                    : instance is null ? Loc.T("没有可启动的实例。") : string.Empty;
 
         LabLaunchHint.Text = hint;
         LabLaunchHint.Visibility = string.IsNullOrWhiteSpace(hint) ? Visibility.Collapsed : Visibility.Visible;
@@ -1105,7 +1111,9 @@ public partial class PageHome : LauncherPage
             }
             else
             {
-                LabSimpleLaunch.Text = running ? Loc.T("停止游戏") : Loc.T("启动游戏");
+                LabSimpleLaunch.Text = running
+                    ? Loc.T("停止游戏")
+                    : starting ? Loc.T("正在启动…") : Loc.T("启动游戏");
                 IconSimpleLaunch.Icon = running ? "lucide/square" : "lucide/play";
                 BtnSimpleLaunch.Tone = running ? ButtonTone.Danger : ButtonTone.Solid;
                 BtnSimpleLaunch.IsEnabled = running || (instance is { IsValid: true } && !_launching);
@@ -1787,7 +1795,7 @@ public partial class PageHome : LauncherPage
         OnLaunchClick(sender, e);
     }
 
-    private void OnLaunchClick(object sender, RoutedEventArgs e)
+    private async void OnLaunchClick(object sender, RoutedEventArgs e)
     {
         if (GameSessionHub.IsRunning)
         {
@@ -1803,14 +1811,19 @@ public partial class PageHome : LauncherPage
             return;
         }
 
+        var owner = Window.GetWindow(this);
+
+        // 先把按钮切成「正在启动…」让界面立刻有反馈，真正的写盘与拉起进程在后台线程做
         _launching = true;
         UpdateLaunchState();
 
         try
         {
             // 启动成功时 GameSessionHub 会把「上次启动时间」写进实例并落盘
-            // 同文件夹多实例时这里会先弹「选哪个版本」，用户取消则 error 为空
-            if (!GameSessionHub.TryLaunchPicked(Window.GetWindow(this), instance, out var error))
+            // 同文件夹多实例时这里会先弹「选哪个版本」，用户取消则 started 为 false 且 error 为空
+            var (started, error) = await GameSessionHub.TryLaunchPickedAsync(owner, instance);
+
+            if (!started)
             {
                 if (error is null) return;
 

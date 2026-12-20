@@ -41,6 +41,12 @@ public partial class ChoiceWindow : Window
     }
 
     public ChoiceWindow(string title, string message, string detail, IReadOnlyList<ChoiceOption> options, DialogIcon icon)
+        : this(title, message, detail, options, icon, null)
+    {
+    }
+
+    /// <param name="rememberLabel">非空时在按钮左侧显示一个「下次默认这样」复选框，文案就是它。</param>
+    public ChoiceWindow(string title, string message, string detail, IReadOnlyList<ChoiceOption> options, DialogIcon icon, string? rememberLabel)
     {
         InitializeComponent();
 
@@ -52,6 +58,12 @@ public partial class ChoiceWindow : Window
         LabDetail.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
 
         ApplyIcon(icon);
+
+        if (!string.IsNullOrWhiteSpace(rememberLabel))
+        {
+            ChkRemember.Content = rememberLabel;
+            ChkRemember.Visibility = Visibility.Visible;
+        }
 
         foreach (var option in options)
         {
@@ -81,6 +93,9 @@ public partial class ChoiceWindow : Window
     /// <summary>用户选中的选项标识；直接关闭窗口时为 null。</summary>
     public string? Result { get; private set; }
 
+    /// <summary>「下次默认这样」复选框是否被勾选。</summary>
+    public bool Remember => ChkRemember.IsChecked == true;
+
     /// <summary>显示选择窗，返回选中的选项标识（关闭窗口为 null）。</summary>
     public static string? Ask(Window? owner, string title, string message, string detail, params ChoiceOption[] options)
         => Ask(owner, title, message, detail, DialogIcon.None, options);
@@ -93,6 +108,19 @@ public partial class ChoiceWindow : Window
         if (owner is not null) window.Owner = owner;
 
         return window.ShowDialog() == true ? window.Result : null;
+    }
+
+    /// <summary>
+    /// 带「下次默认这样」复选框的选择窗。关闭窗口时返回 <c>(null, false)</c>。
+    /// </summary>
+    public static (string? Choice, bool Remember) AskWithRemember(Window? owner, string title, string message,
+        string detail, DialogIcon icon, string rememberLabel, params ChoiceOption[] options)
+    {
+        var window = new ChoiceWindow(title, message, detail, options, icon, rememberLabel);
+
+        if (owner is not null) window.Owner = owner;
+
+        return window.ShowDialog() == true ? (window.Result, window.Remember) : (null, false);
     }
 
     // ————— MessageBox 的启动器风格替代 —————

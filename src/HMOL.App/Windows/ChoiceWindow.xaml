@@ -47,11 +47,28 @@
                 </StackPanel>
             </Grid>
 
-            <!-- 按钮多了要能换行：更新确认框最多 4 个长按钮，放 StackPanel 里会横向溢出被裁掉 -->
-            <WrapPanel x:Name="PanButtons"
-                       Margin="0,18,0,0"
-                       HorizontalAlignment="Right"
-                       Orientation="Horizontal" />
+            <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 只有需要「下次默认这样」的窗才显示（由代码设置 Content 并展示） -->
+                <CheckBox x:Name="ChkRemember"
+                          Grid.Column="0"
+                          Margin="0,0,12,6"
+                          VerticalAlignment="Center"
+                          FontSize="12"
+                          Foreground="{DynamicResource Text.Primary}"
+                          Visibility="Collapsed" />
+
+                <!-- 按钮多了要能换行：更新确认框最多 4 个长按钮，放 StackPanel 里会横向溢出被裁掉 -->
+                <WrapPanel x:Name="PanButtons"
+                           Grid.Column="1"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           Orientation="Horizontal" />
+            </Grid>
         </StackPanel>
     </c:SurfaceCard>
 </Window>
