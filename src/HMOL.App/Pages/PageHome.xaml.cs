@@ -216,6 +216,15 @@ public partial class PageHome : LauncherPage
     private NewsFeed? _newsFeed;
     private AdFeed? _adFeed;
 
+    /// <summary>广告轮换间隔：多条广告时每隔这么多秒切到下一条。</summary>
+    private static readonly TimeSpan AdRotateInterval = TimeSpan.FromSeconds(8);
+
+    /// <summary>当前展示的是 <see cref="_adFeed"/> 里的第几条（多条广告轮换用）。</summary>
+    private int _adIndex;
+
+    /// <summary>广告轮换定时器：只有多条广告才走；离开主页或窗口隐藏 / 最小化时停掉。</summary>
+    private readonly DispatcherTimer _adTimer = new() { Interval = AdRotateInterval };
+
     /// <summary>扩展小组件的自动刷新定时器（扩展 ID → 定时器）。离开主页时全部停掉。</summary>
     private readonly Dictionary<string, DispatcherTimer> _extensionTimers = new(StringComparer.OrdinalIgnoreCase);
 
@@ -265,6 +274,15 @@ public partial class PageHome : LauncherPage
             RefreshClock();
         };
 
+        // 广告轮换：窗口最小化 / 隐藏时暂停，别在后台空转；切下一条时淡入
+        _adTimer.Tick += (_, _) =>
+        {
+            var host = Window.GetWindow(this);
+            if (host is null || !host.IsVisible || host.WindowState == WindowState.Minimized) return;
+
+            AdvanceAd();
+        };
+
         // 窗口缩放时百分比坐标要重算一次，不然会停在旧尺寸上
         PanHomeStage.SizeChanged += (_, _) => RefreshFreeRects();
 
@@ -302,6 +320,7 @@ public partial class PageHome : LauncherPage
     public override void OnLeave()
     {
         _clockTimer.Stop();
+        _adTimer.Stop();
         StopHomeAnimations();
     }
 
@@ -331,6 +350,10 @@ public partial class PageHome : LauncherPage
         }
 
         if (BorStateDot is not null) BorStateDot.Opacity = 1;
+
+        // 广告轮换的淡入可能被打断在半透明状态，这里落到终态
+        if (CardAd is not null) CardAd.Opacity = 1;
+        if (CardAdSimple is not null) CardAdSimple.Opacity = 1;
 
         if (IconLaunch?.RenderTransform is ScaleTransform scale)
         {
@@ -712,6 +735,7 @@ public partial class PageHome : LauncherPage
         BgmPlayer.StateChanged -= OnBgmStateChanged;
 
         _clockTimer.Stop();
+        _adTimer.Stop();
         StopHomeAnimations();
     }
 
@@ -795,7 +819,10 @@ public partial class PageHome : LauncherPage
 
         // 简洁模式的广告走右下角浮层里的紧凑条：流式卡片在那个布局下会被启动浮层压住
         CardAdSimple.Visibility = Vis(simple && adVisible);
-        SyncSimpleAd();
+
+        // 两条路都按当前下标填内容；多条广告时顺带把轮换定时器启停一次
+        ShowCurrentAd();
+        SyncAdRotation();
 
         CardNews.VerticalAlignment = VerticalAlignment.Top;
         CardAd.VerticalAlignment = VerticalAlignment.Top;
@@ -1316,13 +1343,36 @@ public partial class PageHome : LauncherPage
         ApplyVisibility();
     }
 
-    /// <summary>刷新广告细条：默认模式只展示第一条（整条可点），简洁模式同步到右下角浮层。</summary>
+    /// <summary>
+    /// 刷新广告内容：从第一条重新开始轮换（远程还没配 ads.json 时显示占位）。
+    /// 多条广告时由 <see cref="_adTimer"/> 每 <see cref="AdRotateInterval"/> 秒切下一条。
+    /// </summary>
     private void ApplyAds(AdFeed feed)
     {
         _adFeed = feed;
+        _adIndex = 0;
 
-        // 远程还没配 ads.json 时显示占位：广告位固定展示，不能整块消失
-        var ad = feed.Items.FirstOrDefault() ?? HomeContent.PlaceholderAd;
+        ShowCurrentAd();
+        ApplyVisibility();
+    }
+
+    /// <summary>当前该展示哪一条广告：没有远程内容时退回内置占位。</summary>
+    private AdItem CurrentAd()
+    {
+        var items = _adFeed?.Items;
+
+        if (items is null || items.Count == 0) return HomeContent.PlaceholderAd;
+
+        return items[((_adIndex % items.Count) + items.Count) % items.Count];
+    }
+
+    /// <summary>
+    /// 把当前这条广告同时填进两种形态：默认模式的底部细条（标题 + 悬停提示）与简洁模式的浮层紧凑条（标题 + 副标题）。
+    /// 点击时读的是各自 <see cref="FrameworkElement.Tag"/> 里的 <see cref="AdItem"/>，轮换后链接跟着换。
+    /// </summary>
+    private void ShowCurrentAd()
+    {
+        var ad = CurrentAd();
 
         if (LabAdTitle is not null)
         {
@@ -1333,22 +1383,56 @@ public partial class PageHome : LauncherPage
                 : ad.Subtitle;
         }
 
-        ApplyVisibility();
+        if (LabAdSimpleTitle is not null)
+        {
+            LabAdSimpleTitle.Text = ad.Title;
+            LabAdSimpleSubtitle.Text = ad.Subtitle;
+            LabAdSimpleSubtitle.Visibility = ad.Subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            CardAdSimple.ToolTip = ad.LinkUrl.Length > 0 ? ad.LinkUrl : null;
+            CardAdSimple.Tag = ad;
+        }
     }
 
-    /// <summary>简洁模式浮层里的紧凑广告：内容与广告位同源，只取第一条（没有远程内容时用占位）。</summary>
-    private void SyncSimpleAd()
+    /// <summary>轮换定时器该不该跑：多于一条广告、且主页当前可见才走，否则停掉。</summary>
+    private void SyncAdRotation()
     {
-        if (CardAdSimple is null) return;
+        var multi = (_adFeed?.Items.Count ?? 0) > 1;
 
-        var ad = _adFeed?.Items.FirstOrDefault() ?? HomeContent.PlaceholderAd;
+        if (multi && IsVisible) _adTimer.Start();
+        else _adTimer.Stop();
+    }
 
-        LabAdSimpleTitle.Text = ad.Title;
-        LabAdSimpleSubtitle.Text = ad.Subtitle;
-        LabAdSimpleSubtitle.Visibility = ad.Subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>切到下一条广告并淡入。只有一条（或只有占位）时不切。</summary>
+    private void AdvanceAd()
+    {
+        var count = _adFeed?.Items.Count ?? 0;
 
-        CardAdSimple.ToolTip = ad.LinkUrl.Length > 0 ? ad.LinkUrl : null;
-        CardAdSimple.Tag = ad;
+        if (count <= 1)
+        {
+            _adTimer.Stop();
+            return;
+        }
+
+        _adIndex = (_adIndex + 1) % count;
+        ShowCurrentAd();
+        FadeInCurrentAd();
+    }
+
+    /// <summary>切条时给当前可见的那一形态做一次短淡入；动效关闭时直接换字。</summary>
+    private void FadeInCurrentAd()
+    {
+        if (!AnimationEngine.IsEnabled) return;
+
+        if (CardAd is { Visibility: Visibility.Visible })
+        {
+            AnimationEngine.Start($"{AnimPrefix}adfade:bar", 0.25, 1, 220, Ease.OutFluent, v => CardAd.Opacity = v);
+        }
+
+        if (CardAdSimple is { Visibility: Visibility.Visible })
+        {
+            AnimationEngine.Start($"{AnimPrefix}adfade:simple", 0.25, 1, 220, Ease.OutFluent, v => CardAdSimple.Opacity = v);
+        }
     }
 
     private void OnAdClick(object sender, MouseButtonEventArgs e)
