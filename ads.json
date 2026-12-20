@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "craftdock",
+      "title": "CraftDock：一个 exe 开 MC 服",
+      "subtitle": "TUI 与网页面板同步，免装 Node.js",
+      "link": "https://craftdock-mcserver.github.io/",
+      "order": 1,
+      "enabled": true
+    },
+    {
+      "id": "valleyrain-site",
+      "title": "谷雨端：星露谷联机服务端",
+      "subtitle": "房主下线农场照常运转，免费开源",
+      "link": "https://valleyrain-server.github.io/",
+      "order": 2,
+      "enabled": true
+    }
+  ]
+}
