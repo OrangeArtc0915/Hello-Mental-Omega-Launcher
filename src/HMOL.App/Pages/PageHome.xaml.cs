@@ -13,6 +13,7 @@ using HMOL.App.Windows;
 using HMOL.Core.App;
 using HMOL.Core.Content;
 using HMOL.Core.Extensions;
+using HMOL.Core.Festivals;
 using HMOL.Core.Instances;
 using HMOL.Core.IO;
 using HMOL.Core.Layout;
@@ -256,6 +257,12 @@ public partial class PageHome : LauncherPage
     /// <summary>时钟小组件的走秒定时器。</summary>
     private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
+    /// <summary>节日提示的日期复核定时器（跨过零点后自动换节日 / 收起）。</summary>
+    private readonly DispatcherTimer _festivalHintTimer = new() { Interval = TimeSpan.FromMinutes(10) };
+
+    /// <summary>当前是否处于某个节日的展示窗口内（决定提示气泡显隐）。</summary>
+    private bool _festivalHintActive;
+
     public PageHome()
     {
         InitializeComponent();
@@ -283,8 +290,17 @@ public partial class PageHome : LauncherPage
             AdvanceAd();
         };
 
-        // 窗口缩放时百分比坐标要重算一次，不然会停在旧尺寸上
-        PanHomeStage.SizeChanged += (_, _) => RefreshFreeRects();
+        // 窗口缩放时百分比坐标要重算一次，不然会停在旧尺寸上；节日提示也要按新宽度重新居中
+        PanHomeStage.SizeChanged += (_, _) =>
+        {
+            RefreshFreeRects();
+            ApplyFestivalHintLayout(IsSimpleMode());
+        };
+
+        _festivalHintTimer.Tick += (_, _) => RefreshFestivalHint();
+
+        // 提示气泡实际宽度出来（或语言 / 节日变化导致宽度变化）后，重新给新闻与广告留出等量的中间空隙
+        FestivalHintNormal.SizeChanged += (_, _) => ApplyFestivalHintLayout(IsSimpleMode());
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -297,6 +313,8 @@ public partial class PageHome : LauncherPage
         Refresh();
         RefreshCalendar();
         RefreshSites();
+        RefreshFestivalHint();
+        _festivalHintTimer.Start();
 
         // 时钟小组件默认是关的：以前无论开不开都每秒刷新一次，等于空转重绘。
         // 现在按开关与页面可见性决定要不要走这个 1Hz 定时器。
@@ -321,6 +339,7 @@ public partial class PageHome : LauncherPage
     {
         _clockTimer.Stop();
         _adTimer.Stop();
+        _festivalHintTimer.Stop();
         StopHomeAnimations();
     }
 
@@ -736,6 +755,7 @@ public partial class PageHome : LauncherPage
 
         _clockTimer.Stop();
         _adTimer.Stop();
+        _festivalHintTimer.Stop();
         StopHomeAnimations();
     }
 
@@ -827,7 +847,101 @@ public partial class PageHome : LauncherPage
         CardNews.VerticalAlignment = VerticalAlignment.Top;
         CardAd.VerticalAlignment = VerticalAlignment.Top;
 
+        ApplyFestivalHintLayout(simple);
+
         static Visibility Vis(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 刷新节日提示气泡：没有节日时两边都收起；普通模式夹在新闻与广告中间，简洁模式贴在切换实例按钮旁。
+    /// </summary>
+    private void RefreshFestivalHint()
+    {
+        var active = SettingsStore.Current.FestivalEffectsEnabled ? FestivalCalendar.ActiveOn(DateTime.Now) : null;
+        _festivalHintActive = active is not null;
+
+        if (active is not null)
+        {
+            // 气泡里只写节日名，例如「冬至」
+            var text = Loc.T(active.Definition.Name);
+            LabFestivalHintNormal.Text = text;
+            LabFestivalHintSimple.Text = text;
+        }
+
+        ApplyFestivalHintLayout(IsSimpleMode());
+    }
+
+    /// <summary>
+    /// 按模式摆放节日提示气泡。普通模式与两张条并排时，按气泡实际宽度给新闻 / 广告留出等量空隙，
+    /// 让气泡正好落在两者中间；只剩一条时贴最右端并给这一条留出空间。
+    /// </summary>
+    private void ApplyFestivalHintLayout(bool simple)
+    {
+        if (FestivalHintNormal is null || FestivalHintSimple is null || CardNews is null || CardAd is null) return;
+
+        var newsFree = _freeIds.Contains("home_news");
+        var adFree = _freeIds.Contains("home_ad");
+
+        if (!newsFree) SetMargin(CardNews, new Thickness(0, 6, 0, 0));
+        if (!adFree) SetMargin(CardAd, new Thickness(0, 6, 0, 0));
+
+        if (simple)
+        {
+            FestivalHintNormal.Visibility = Visibility.Collapsed;
+            FestivalHintSimple.Visibility = _festivalHintActive ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+
+        FestivalHintSimple.Visibility = Visibility.Collapsed;
+
+        var newsAllowed = SettingsStore.Current.ShowNewsPanel;
+        var newsVisible = newsAllowed && (_newsFeed?.HasContent ?? false) && LayoutVisible("home_news");
+        var adVisible = LayoutVisible("home_ad");
+
+        // 自定义布局把新闻 / 广告拖走后没有「中间」可言：普通模式干脆不显示，免得叠在自由定位的卡片上
+        var show = _festivalHintActive && !newsFree && !adFree && (newsVisible || adVisible);
+        FestivalHintNormal.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!show) return;
+
+        // 取整避免布局取整造成宽度在 56 / 56.00000000000006 间抖动，进而在 SizeChanged 里反复重排
+        var hintWidth = Math.Round(FestivalHintNormal.ActualWidth);
+        if (hintWidth <= 0) hintWidth = 110; // 首次布局前的兜底宽度，随后 SizeChanged 会按实际宽度校正
+
+        if (newsVisible && adVisible)
+        {
+            // 两栏之间那一列只有 14px，放不下文字气泡：提示横跨整行后按像素定位到两栏缝隙的正中，
+            // 同时给新闻右侧、广告左侧各留出半个气泡宽，气泡就不会压到任一条上
+            Grid.SetColumn(FestivalHintNormal, 0);
+            Grid.SetColumnSpan(FestivalHintNormal, 3);
+            FestivalHintNormal.HorizontalAlignment = HorizontalAlignment.Left;
+            FestivalHintNormal.VerticalAlignment = VerticalAlignment.Center;
+
+            var half = Math.Ceiling(hintWidth / 2) + 8;
+            SetMargin(CardNews, new Thickness(0, 6, half, 0));
+            SetMargin(CardAd, new Thickness(half, 6, 0, 0));
+
+            var stageWidth = PanHomeStage.ActualWidth;
+            var gapCenter = stageWidth > 14 ? (stageWidth - 14) * 1.5 / 2.5 + 7 : stageWidth / 2;
+            SetMargin(FestivalHintNormal, new Thickness(Math.Max(0, gapCenter - hintWidth / 2), 6, 0, 0));
+            return;
+        }
+
+        Grid.SetColumn(FestivalHintNormal, 0);
+        Grid.SetColumnSpan(FestivalHintNormal, 3);
+        FestivalHintNormal.HorizontalAlignment = HorizontalAlignment.Right;
+        SetMargin(FestivalHintNormal, new Thickness(0, 6, 10, 0));
+
+        var reserve = Math.Ceiling(hintWidth) + 20;
+
+        if (newsVisible) SetMargin(CardNews, new Thickness(0, 6, reserve, 0));
+        else SetMargin(CardAd, new Thickness(0, 6, reserve, 0));
+    }
+
+    /// <summary>边距没变就不重新赋值，避免无意义地触发一次布局。</summary>
+    private static void SetMargin(FrameworkElement element, Thickness margin)
+    {
+        if (element.Margin != margin) element.Margin = margin;
     }
 
     /// <summary>附加小组件（时钟 / 便签 / 快捷启动 / 音乐控制）：设置里打开、方案没隐藏、非简洁模式才显示。</summary>

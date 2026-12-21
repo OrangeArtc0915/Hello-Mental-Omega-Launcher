@@ -9,8 +9,8 @@ namespace HMOL.Core.App;
 public static class AppInfo
 {
     public const string Name = "Hello Mental Omega Launcher";
-    public const string Version = "1.6.9";
-    public const string VersionDisplay = "v1.6.9";
+    public const string Version = "1.6.10";
+    public const string VersionDisplay = "v1.6.10";
     public const string Author = "mmm";
 
     /// <summary>许可声明摘要：PolyForm Noncommercial 1.0.0，免费非商业使用（许可证正文见仓库根 LICENSE）。</summary>
@@ -50,7 +50,7 @@ public static class AppInfo
         new("fs bga3", ""),
         new(Loc.T("鸽尔德⁧ ~咕⁧‭"), ""),
         new("GinkgobilobaL", ""),
-        new(Loc.T("靖安司管"), ""),
+        new(Loc.T("Ѕміцєr"), Loc.T("笨蛋")),
         new("Lmsh", ""),
         new(Loc.T("墨笙"), ""),
         new(Loc.T("ovide（内奸）"), ""),
@@ -63,7 +63,8 @@ public static class AppInfo
         new(Loc.T("悲伤的天使"), ""),
         new(Loc.T("ㅤ弃世"), ""),
         new("07", Loc.T("沃尔玛购物袋")),
-        new(Loc.T("快猫_Channel"), Loc.T("雌小鬼"))
+        new(Loc.T("快猫_Channel"), Loc.T("雌小鬼")),
+        new(Loc.T("Rumtrödeln"), "")
     ];
 }
 

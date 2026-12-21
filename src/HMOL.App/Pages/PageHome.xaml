@@ -22,6 +22,23 @@
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="FontSize" Value="11.5" />
         </Style>
+
+        <!-- 节日提示胶囊：简洁模式贴在切换实例按钮旁，普通模式夹在新闻与广告中间 -->
+        <Style x:Key="FestivalHintPill" TargetType="Border">
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{DynamicResource Surface.Card}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource Radius.Pill}" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+        </Style>
+
+        <Style x:Key="FestivalHintText" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+        </Style>
     </c:LauncherPage.Resources>
 
     <!--
@@ -1346,6 +1363,29 @@
             </c:SurfaceCard>
 
             <!--
+                ⑥ 节日提示：普通模式放在新闻与广告中间。它落在两栏之间的窄缝里，
+                代码会按气泡实际宽度给左右两张条留出等量空间，所以不会压到文字。
+            -->
+            <Border x:Name="FestivalHintNormal"
+                    Grid.Row="5"
+                    Grid.Column="1"
+                    Margin="0,6,0,0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource FestivalHintPill}"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse Width="7"
+                             Height="7"
+                             Margin="0,0,6,0"
+                             VerticalAlignment="Center"
+                             Fill="{DynamicResource Accent.Bright}" />
+                    <TextBlock x:Name="LabFestivalHintNormal" Style="{StaticResource FestivalHintText}" />
+                </StackPanel>
+            </Border>
+
+            <!--
                 简洁模式浮层：整页只留这一块——右下角一个「启动游戏」按钮，旁边一个小箭头
                 点开实例列表直接切换。放在内容栅格里（跨六行、右下对齐），因此不必改动页面结构；
                 内容装得下时它正好贴着可视区右下角，其余区域全部留空，以便尽量露出背景图。
@@ -1437,6 +1477,23 @@
                                            Tone="Plain"
                                            ToolTip="{loc:T '切换实例'}"
                                            Click="OnSimpleSwitchClick" />
+
+                        <!-- 简洁模式的节日提示：贴在切换实例箭头旁边，不挡按钮 -->
+                        <Border x:Name="FestivalHintSimple"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource FestivalHintPill}"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="7"
+                                         Height="7"
+                                         Margin="0,0,6,0"
+                                         VerticalAlignment="Center"
+                                         Fill="{DynamicResource Accent.Bright}" />
+                                <TextBlock x:Name="LabFestivalHintSimple" Style="{StaticResource FestivalHintText}" />
+                            </StackPanel>
+                        </Border>
 
                         <!-- 实例切换菜单：向上弹出，点一项即设为当前实例 -->
                         <Popup x:Name="PopSimpleSwitch"

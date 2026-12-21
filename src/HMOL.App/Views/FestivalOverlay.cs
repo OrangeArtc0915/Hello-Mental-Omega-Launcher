@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using HMOL.App.Theme;
+using HMOL.Core.App;
 using HMOL.Core.Festivals;
 
 namespace HMOL.App.Views;
@@ -78,10 +79,15 @@ public sealed class FestivalOverlay : FrameworkElement
 
     private void OnThemeChanged() => Refresh();
 
-    /// <summary>按当前日期与明暗模式刷新：同一天同一节日且明暗没变时什么都不做。</summary>
-    private void Refresh()
+    /// <summary>
+    /// 按当前日期、节日特效开关与明暗模式刷新：同一天同一节日且明暗没变时什么都不做。
+    /// 设置页切换开关后由主窗口直接调用，立即生效。
+    /// </summary>
+    public void Refresh()
     {
-        var definition = FestivalCalendar.ActiveOn(DateTime.Now)?.Definition;
+        var definition = SettingsStore.Current.FestivalEffectsEnabled
+            ? FestivalCalendar.ActiveOn(DateTime.Now)?.Definition
+            : null;
 
         if (definition?.Key == _definition?.Key && ThemeService.IsDark == _dark) return;
 

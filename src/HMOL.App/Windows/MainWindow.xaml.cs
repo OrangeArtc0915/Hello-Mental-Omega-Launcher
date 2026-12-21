@@ -367,6 +367,9 @@ public partial class MainWindow : Window
         FestivalView.SetPaused(paused);
     }
 
+    /// <summary>设置页切换「节日特效」开关后立即生效：装饰层重读设置并启停。</summary>
+    internal void RefreshFestivalEffects() => FestivalView.Refresh();
+
     /// <summary>游戏进程状态变化可能在后台线程触发，切回 UI 线程再改资源状态。</summary>
     private void OnGameSessionStateChanged()
     {

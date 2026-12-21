@@ -2283,6 +2283,7 @@ public partial class PageSettings : LauncherPage
 
         SyncToggle(BtnShowNews, Loc.T("新闻面板"), SettingsStore.Current.ShowNewsPanel);
         SyncToggle(BtnShowNewsSimple, Loc.T("简洁模式也显示新闻"), SettingsStore.Current.ShowNewsInSimpleMode);
+        SyncToggle(BtnFestivalEffects, Loc.T("节日特效"), SettingsStore.Current.FestivalEffectsEnabled);
 
         static void SyncToggle(OutlineButton button, string name, bool on)
         {
@@ -2305,12 +2306,24 @@ public partial class PageSettings : LauncherPage
                 SettingsStore.Current.ShowNewsInSimpleMode = !SettingsStore.Current.ShowNewsInSimpleMode;
                 break;
 
+            case "FestivalEffects":
+                SettingsStore.Current.FestivalEffectsEnabled = !SettingsStore.Current.FestivalEffectsEnabled;
+                break;
+
             default:
                 return;
         }
 
         SettingsStore.Save();
         RefreshHomeContentToggles();
+
+        if (tag == "FestivalEffects")
+        {
+            // 装饰层在主窗口全局，立即按新开关启停，不用等重启或回主页
+            (Window.GetWindow(this) as MainWindow)?.RefreshFestivalEffects();
+            Log.Info(Loc.F("节日特效开关已切换：{0}", SettingsStore.Current.FestivalEffectsEnabled ? Loc.T("开启") : Loc.T("关闭")));
+            return;
+        }
 
         Log.Info(Loc.F("主页新闻面板开关已切换：{0}", tag));
     }

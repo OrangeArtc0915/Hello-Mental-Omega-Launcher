@@ -1485,6 +1485,24 @@
                                TextWrapping="Wrap"
                                Text="{loc:T '新闻与广告都从仓库 survive 分支的 news.md / ads.json 自动同步，改内容不用发新版本。广告位固定展示，不提供关闭。'}" />
 
+                    <!-- 节日特效：按日期自动出现节日装饰与提示气泡，默认开启 -->
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '节日特效'}" />
+
+                    <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+                        <c:OutlineButton x:Name="BtnFestivalEffects"
+                                         Tag="FestivalEffects"
+                                         Click="OnHomeContentToggleClick" />
+                    </StackPanel>
+
+                    <TextBlock Margin="0,8,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '开启后，到了春节、中秋、国庆等节日期间，主窗口会自动出现应景装饰，并在主页底部提示当前节日；关闭后装饰与提示都不显示。默认开启。'}" />
+
                     <!-- 附加小组件：打开后出现在主页，可在布局编辑器里自由摆放 -->
                     <TextBlock Margin="0,16,0,0"
                                FontSize="12"

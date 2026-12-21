@@ -294,6 +294,9 @@ public sealed class Settings
     /// <summary>简洁模式下是否也显示新闻面板。默认关闭：简洁模式以尽量露出背景图为主。</summary>
     public bool ShowNewsInSimpleMode { get; set; }
 
+    /// <summary>是否开启节日特效（主窗口的节日装饰与主页底部的节日提示气泡）。默认开启。</summary>
+    public bool FestivalEffectsEnabled { get; set; } = true;
+
     /// <summary>主页小组件（日历 / 天气 / 常用网站）的显隐。</summary>
     public HomeWidgetSettings HomeWidgets { get; set; } = new();
 
