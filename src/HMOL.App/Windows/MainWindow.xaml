@@ -58,6 +58,12 @@
                 -->
                 <views:BackgroundLayer x:Name="BackgroundView" Grid.RowSpan="2" />
 
+                <!--
+                    节日装饰层：按当天日期自动显示对应节日的飘落 / 闪烁装饰。
+                    放在背景之上、所有界面之下，不拦截鼠标，也不改主题配色。
+                -->
+                <views:FestivalOverlay x:Name="FestivalView" Grid.RowSpan="2" />
+
                 <!-- 标题栏：面板底 + 底部分隔线 -->
                 <Grid Grid.Row="0"
                       Background="{DynamicResource Surface.PanelGlass}"

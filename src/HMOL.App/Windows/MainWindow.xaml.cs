@@ -360,7 +360,12 @@ public partial class MainWindow : Window
 
     /// <summary>收起到托盘只是 <c>Hide()</c>，WindowState 仍是 Normal，必须连可见性一起判断。</summary>
     private void UpdateBackgroundPause()
-        => BackgroundView.SetPaused(WindowState == WindowState.Minimized || !IsVisible || GameSessionHub.IsRunning);
+    {
+        var paused = WindowState == WindowState.Minimized || !IsVisible || GameSessionHub.IsRunning;
+
+        BackgroundView.SetPaused(paused);
+        FestivalView.SetPaused(paused);
+    }
 
     /// <summary>游戏进程状态变化可能在后台线程触发，切回 UI 线程再改资源状态。</summary>
     private void OnGameSessionStateChanged()
