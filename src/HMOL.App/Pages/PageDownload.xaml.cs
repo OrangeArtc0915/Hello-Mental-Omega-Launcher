@@ -827,7 +827,7 @@ public partial class PageDownload : LauncherPage
 
         var items = instances
             .Select(instance => new PickItem(instance.Id, instance.Name,
-                string.IsNullOrWhiteSpace(instance.GameDir) ? Loc.T("（未设置游戏目录）") : instance.GameDir))
+                string.IsNullOrWhiteSpace(instance.EffectiveGameDir) ? Loc.T("（未设置游戏目录）") : instance.EffectiveGameDir))
             .ToList();
 
         var picked = PickWindow.Pick(OwnerWindow, entry.Name, Loc.T("选择要安装到哪个游戏实例："), items, PickMode.Single);
@@ -839,9 +839,15 @@ public partial class PageDownload : LauncherPage
 
         if (target is null) return;
 
-        if (string.IsNullOrWhiteSpace(target.GameDir) || !Directory.Exists(target.GameDir))
+        if (target.IsolationEnabled && !IsolationService.EnsureProfile(target, out var isolationError))
         {
-            ShowNotice(Loc.F("实例「{0}」的游戏目录不可用：{1}", target.Name, target.GameDir), isError: true);
+            ShowNotice(Loc.F("实例「{0}」的隔离目录不可用：{1}", target.Name, isolationError), isError: true);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(target.EffectiveGameDir) || !Directory.Exists(target.EffectiveGameDir))
+        {
+            ShowNotice(Loc.F("实例「{0}」的游戏目录不可用：{1}", target.Name, target.EffectiveGameDir), isError: true);
             return;
         }
 
@@ -865,7 +871,7 @@ public partial class PageDownload : LauncherPage
             progress.SetDetail(Loc.F("正在解压到「{0}」的游戏目录…", target.Name));
 
             var (ok, message) = await Task.Run(
-                () => RequiredAssetDownloader.ExtractInto(archive, target.GameDir, progress.Sample, progress.Token),
+                () => RequiredAssetDownloader.ExtractInto(archive, target.EffectiveGameDir, progress.Sample, progress.Token),
                 progress.Token);
 
             if (!ok)
@@ -876,7 +882,7 @@ public partial class PageDownload : LauncherPage
 
             ShowNotice(Loc.F("{0} 已安装到「{1}」，正在打开它自带的程序。", entry.Name, target.Name));
 
-            LaunchArchiveExe(archive, target.GameDir);
+            LaunchArchiveExe(archive, target.EffectiveGameDir);
         }
         catch (OperationCanceledException)
         {

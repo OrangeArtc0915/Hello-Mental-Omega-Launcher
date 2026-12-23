@@ -202,7 +202,7 @@ public partial class PagePackages : LauncherPage
         LabInstance.Text = instance is null
             ? Loc.T("当前没有游戏实例：安装 / 卸载需要先在「游戏实例」页创建一个实例并设为当前实例。")
             : Loc.F("当前实例：{0}", instance.Name);
-        LabInstancePath.Text = instance?.GameDir ?? string.Empty;
+        LabInstancePath.Text = instance?.EffectiveGameDir ?? string.Empty;
     }
 
     // ————— 刷新 —————
@@ -400,9 +400,15 @@ public partial class PagePackages : LauncherPage
             return;
         }
 
-        if (!Directory.Exists(instance.GameDir))
+        if (instance.IsolationEnabled && !IsolationService.EnsureProfile(instance, out var isolationError))
         {
-            ShowNotice(Loc.F("当前实例的游戏目录不可用：{0}", instance.GameDir), true);
+            ShowNotice(Loc.F("当前实例的隔离目录不可用：{0}", isolationError), true);
+            return;
+        }
+
+        if (!Directory.Exists(instance.EffectiveGameDir))
+        {
+            ShowNotice(Loc.F("当前实例的游戏目录不可用：{0}", instance.EffectiveGameDir), true);
             return;
         }
 
@@ -620,7 +626,7 @@ public partial class PagePackages : LauncherPage
             detail.Append(Loc.T("• 全量恢复原版：清空当前实例的游戏目录，再用 MO 原版备份整体覆盖，") +
                           Loc.T("实例上安装的所有包都会被移除（破坏性操作）。\n"));
 
-            if (PathGuard.IsInside(instance.GameDir, instance.InstallRecordsDirectory))
+            if (PathGuard.IsInside(instance.EffectiveGameDir, instance.InstallRecordsDirectory))
                 detail.Append(Loc.T("  ⚠️ 该实例的安装记录就位于游戏目录内，全量恢复后会被清除。\n"));
 
             if (hasOriginalBackup)
@@ -675,7 +681,7 @@ public partial class PagePackages : LauncherPage
             {
                 // 全量恢复：Core 的 Restore 会先把现有内容搬进隔离区，失败可整体回滚
                 var backupPath = BackupService.OriginalBackupPath;
-                var gameDir = instance.GameDir;
+                var gameDir = instance.EffectiveGameDir;
 
                 var outcome = await Task.Run(() =>
                     BackupService.Restore(backupPath, gameDir, progress.Sample, progress.Token));
@@ -747,7 +753,7 @@ public partial class PagePackages : LauncherPage
             return;
         }
 
-        var root = PathGuard.NormalizeRoot(instance.GameDir);
+        var root = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
 
         // 记录里的文件可能已被手动删掉，勾选列表里标注一下，用户心里有数
         var items = record.Files.Select(file =>

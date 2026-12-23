@@ -109,12 +109,26 @@ internal static class GameSessionHub
             return false;
         }
 
+        if (instance.IsolationEnabled && !IsolationService.EnsureProfile(instance, out var isolationError))
+        {
+            error = Loc.F("隔离目录不可用：{0}", isolationError);
+            return false;
+        }
+
+        var gameDir = instance.EffectiveGameDir;
+
         HmolSessionStamp.Write(instance, executable, MultiplayerSettingsStore.Current.LanPort);
 
-        if (!GameLauncher.TryLaunch(instance.GameDir, instance.Kind, executable, out var session, out error)
-            || session is null) return false;
+        var registrySnapshot = IsolationService.ApplyLaunchRegistry(gameDir);
 
-        Attach(session);
+        if (!GameLauncher.TryLaunch(gameDir, instance.Kind, executable, out var session, out error)
+            || session is null)
+        {
+            IsolationService.RestoreLaunchRegistry(registrySnapshot);
+            return false;
+        }
+
+        Attach(session, registrySnapshot);
         RecordLaunch(instance, versionName);
         StateChanged?.Invoke();
         return true;
@@ -135,7 +149,7 @@ internal static class GameSessionHub
     /// <summary>结束当前游戏进程（含子进程树）。进程退出后由会话自身收尾。</summary>
     public static void Kill() => _session?.Kill();
 
-    private static void Attach(GameProcessSession session)
+    private static void Attach(GameProcessSession session, IsolationService.LaunchRegistrySnapshot? registrySnapshot)
     {
         _session = session;
 
@@ -145,6 +159,8 @@ internal static class GameSessionHub
         {
             // 先摘掉会话再通知界面，避免界面在退出事件里又读到旧会话
             if (ReferenceEquals(_session, session)) _session = null;
+
+            IsolationService.RestoreLaunchRegistry(registrySnapshot);
 
             ActivityLog.Write(LogSource.Game,
                 code is null ? Loc.T("游戏进程已结束") : Loc.F("游戏进程已结束（退出码 {0}）", code));

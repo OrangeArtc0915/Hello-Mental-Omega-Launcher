@@ -43,9 +43,19 @@ public sealed class InstanceCardItem : INotifyPropertyChanged
 
     public string Name => Instance.Name;
 
-    public string GameDir => Instance.GameDir;
+    public string GameDir => Instance.IsolationEnabled
+        ? Loc.F("{0}（隔离：{1}）", Instance.GameDir, Instance.EffectiveGameDir)
+        : Instance.GameDir;
 
-    public string Summary => Instance.Summary;
+    public string GameDirToolTip => Instance.IsolationEnabled
+        ? Loc.F("原始游戏目录：{0}\n隔离运行目录：{1}", Instance.GameDir, Instance.EffectiveGameDir)
+        : Instance.GameDir;
+
+    public bool IsIsolated => Instance.IsolationEnabled;
+
+    public string Summary => Instance.IsolationEnabled
+        ? Loc.F("{0} · 版本隔离", Instance.Summary)
+        : Instance.Summary;
 
     public string Note => Instance.Note;
 
@@ -213,7 +223,8 @@ public partial class PageInstances : LauncherPage
     private bool Matches(GameInstance instance)
         => _filter.Length == 0
            || instance.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)
-           || instance.GameDir.Contains(_filter, StringComparison.OrdinalIgnoreCase);
+           || instance.GameDir.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+           || instance.EffectiveGameDir.Contains(_filter, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>占用体积要遍历游戏目录，放到后台算，算完逐个回填，避免卡住界面。</summary>
     private async Task RefreshSizesAsync()
@@ -260,7 +271,7 @@ public partial class PageInstances : LauncherPage
         if (dialog.ShowDialog() != true) return;
 
         var result = InstanceManager.Add(dialog.InstanceName, dialog.GameDirectory, dialog.InstanceNote,
-            dialog.Kind, dialog.Executable, dialog.Versions);
+            dialog.Kind, dialog.Executable, dialog.Versions, dialog.IsolationEnabled);
 
         if (!result.Success)
         {
@@ -281,7 +292,7 @@ public partial class PageInstances : LauncherPage
         if (dialog.ShowDialog() != true) return;
 
         var result = InstanceManager.Update(instance.Id, dialog.InstanceName, dialog.GameDirectory, dialog.InstanceNote,
-            dialog.Kind, dialog.Executable, dialog.Versions);
+            dialog.Kind, dialog.Executable, dialog.Versions, dialog.IsolationEnabled);
 
         if (!result.Success)
         {
@@ -357,6 +368,27 @@ public partial class PageInstances : LauncherPage
         if (!result.Success) Notify(result.Message, Loc.T("删除实例"), MessageBoxImage.Warning);
 
         RefreshAll();
+    }
+
+    private void OnOpenIsolatedDirClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: GameInstance instance }) return;
+        if (!instance.IsolationEnabled) return;
+
+        if (!IsolationService.EnsureProfile(instance, out var error))
+        {
+            Notify(Loc.F("隔离目录不可用：{0}", error), Loc.T("打开隔离目录"), MessageBoxImage.Information);
+            return;
+        }
+
+        var directory = instance.EffectiveGameDir;
+        if (!Directory.Exists(directory))
+        {
+            Notify(Loc.F("隔离目录不存在：\n{0}", directory), Loc.T("打开隔离目录"), MessageBoxImage.Information);
+            return;
+        }
+
+        ShellHelper.OpenFolder(directory);
     }
 
     private void OnOpenDirClick(object sender, RoutedEventArgs e)
@@ -577,7 +609,7 @@ public partial class PageInstances : LauncherPage
         var ready = instance is not null;
 
         LabBackupTarget.Text = ready
-            ? Loc.F("备份对象 = 当前实例「{0}」\n{1}", instance!.Name, instance.GameDir)
+            ? Loc.F("备份对象 = 当前实例「{0}」\n{1}", instance!.Name, instance.EffectiveGameDir)
             : Loc.T("还没有当前实例：请先把某个实例设为当前实例，再创建备份或还原。");
 
         BtnBackup.IsEnabled = ready;
@@ -678,7 +710,7 @@ public partial class PageInstances : LauncherPage
                 .ToDictionary(pair => pair.Key, pair => pair.Value.ToList());
 
             var outcome = await Task.Run(() => BackupService.Backup(
-                instance.GameDir, name, instance.Id, instance.Name, packages, overwrite,
+                instance.EffectiveGameDir, name, instance.Id, instance.Name, packages, overwrite,
                 progress.Sample, progress.Token));
 
             progress.Finish();
@@ -757,7 +789,7 @@ public partial class PageInstances : LauncherPage
         var owner = Window.GetWindow(this);
 
         // 导入出来的实例，游戏目录就是实例数据目录，安装记录也在里面，替换后会被一并清掉
-        var recordsInsideGameDir = PathGuard.IsInside(instance.GameDir, instance.InstallRecordsDirectory);
+        var recordsInsideGameDir = PathGuard.IsInside(instance.EffectiveGameDir, instance.InstallRecordsDirectory);
 
         var detail = Loc.T("目标目录中的所有现有文件与子目录都会被替换，此操作不可撤销。") +
                      (recordsInsideGameDir
@@ -765,7 +797,7 @@ public partial class PageInstances : LauncherPage
                          : string.Empty);
 
         var choice = ChoiceWindow.Ask(owner, Loc.T("⚠️ 还原确认"),
-            Loc.F("将把备份「{0}」还原到当前实例「{1}」：\n{2}", backup.Title, instance.Name, instance.GameDir),
+            Loc.F("将把备份「{0}」还原到当前实例「{1}」：\n{2}", backup.Title, instance.Name, instance.EffectiveGameDir),
             detail,
             new ChoiceOption(Loc.T("确认还原"), "restore", ButtonTone.Danger),
             new ChoiceOption(Loc.T("取消"), "cancel"));
@@ -777,7 +809,7 @@ public partial class PageInstances : LauncherPage
         try
         {
             var source = backup.Entry.Path;
-            var target = instance.GameDir;
+            var target = instance.EffectiveGameDir;
 
             var outcome = await Task.Run(() =>
                 BackupService.Restore(source, target, progress.Sample, progress.Token));

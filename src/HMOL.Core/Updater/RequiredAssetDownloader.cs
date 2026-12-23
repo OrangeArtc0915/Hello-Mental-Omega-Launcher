@@ -262,7 +262,7 @@ public static class RequiredAssetDownloader
         if (File.Exists(sourceRoot))
         {
             var name = Path.GetFileName(sourceRoot);
-            if (name.Length > 0) File.Copy(sourceRoot, Path.Combine(destinationRoot, name), overwrite: true);
+            if (name.Length > 0) MoveOverwrite(sourceRoot, Path.Combine(destinationRoot, name));
             return;
         }
 
@@ -280,7 +280,25 @@ public static class RequiredAssetDownloader
             var directory = Path.GetDirectoryName(target);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-            File.Copy(file, target, overwrite: true);
+            MoveOverwrite(file, target);
+        }
+    }
+
+    /// <summary>
+    /// 用改名替换目标文件：目标若是隔离目录里的硬链接，直接改名替换不会写穿到原基本体。
+    /// 跨卷时退回先删目标再复制。
+    /// </summary>
+    private static void MoveOverwrite(string sourceFile, string targetFile)
+    {
+        try
+        {
+            File.Move(sourceFile, targetFile, overwrite: true);
+        }
+        catch (IOException)
+        {
+            if (File.Exists(targetFile)) File.Delete(targetFile);
+            File.Copy(sourceFile, targetFile, overwrite: true);
+            File.Delete(sourceFile);
         }
     }
 

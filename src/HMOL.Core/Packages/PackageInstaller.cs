@@ -59,7 +59,7 @@ public static class PackageInstaller
     {
         var source = SourcePathOf(type, packageName);
         var isArchive = PackageTypes.IsArchiveFile(source);
-        var gameDirectory = GameLocator.NormalizePath(instance.GameDir);
+        var gameDirectory = GameLocator.NormalizePath(instance.EffectiveGameDir);
 
         // 压缩包（含地图压缩包）一律解压合并到游戏根目录
         if (isArchive) return new PackageTarget(source, true, gameDirectory, true);
@@ -176,8 +176,8 @@ public static class PackageInstaller
             if (instance is null) return Fail(Loc.T("未指定实例"));
             if (string.IsNullOrWhiteSpace(packageName)) return Fail(Loc.T("包名为空"));
 
-            if (!Directory.Exists(instance.GameDir))
-                return Fail(Loc.F("当前实例的游戏目录已不存在或被移动：{0}\n", instance.GameDir) +
+            if (!Directory.Exists(instance.EffectiveGameDir))
+                return Fail(Loc.F("当前实例的游戏目录已不存在或被移动：{0}\n", instance.EffectiveGameDir) +
                             Loc.T("请检查游戏是否还在原位置，或更新实例路径。"));
 
             var target = Describe(instance, type, packageName);
@@ -188,7 +188,7 @@ public static class PackageInstaller
             // 解压暂存与隔离区都放在游戏目录所在分区：
             // 跨盘时 GB 级内容要先写到系统盘再复制过来（白写一遍，还可能写满系统盘），
             // 而隔离区的跨盘移动更会退化成整目录复制。
-            scratch = Paths.ScratchFor(instance.GameDir);
+            scratch = Paths.ScratchFor(instance.EffectiveGameDir);
 
             // 分阶段计时：万一还慢，日志里能直接看出是解压还是铺入在耗时
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -236,8 +236,8 @@ public static class PackageInstaller
             }
 
             // 2) 先算出本次会落到游戏目录的文件，覆盖前做快照
-            var relativeFiles = ResolveTargetFiles(instance.GameDir, contentRoot, target.TargetDirectory, packageName);
-            var snapshot = InstallRecordStore.SnapshotExistingFiles(instance.GameDir, relativeFiles);
+            var relativeFiles = ResolveTargetFiles(instance.EffectiveGameDir, contentRoot, target.TargetDirectory, packageName);
+            var snapshot = InstallRecordStore.SnapshotExistingFiles(instance.EffectiveGameDir, relativeFiles);
 
             journal = new OperationJournal(scratch);
 
@@ -358,8 +358,8 @@ public static class PackageInstaller
             if (instance is null) return FailUninstall(Loc.T("未指定实例"));
             if (string.IsNullOrWhiteSpace(packageName)) return FailUninstall(Loc.T("包名为空"));
 
-            if (!Directory.Exists(instance.GameDir))
-                return FailUninstall(Loc.F("当前实例的游戏目录已不存在或被移动：{0}", instance.GameDir));
+            if (!Directory.Exists(instance.EffectiveGameDir))
+                return FailUninstall(Loc.F("当前实例的游戏目录已不存在或被移动：{0}", instance.EffectiveGameDir));
 
             var isArchive = PackageTypes.IsArchiveExtension(Path.GetExtension(packageName));
 
@@ -420,8 +420,8 @@ public static class PackageInstaller
             if (string.IsNullOrWhiteSpace(packageName)) return FailUninstall(Loc.T("包名为空"));
             if (files is null || files.Count == 0) return FailUninstall(Loc.T("没有勾选任何文件"));
 
-            if (!Directory.Exists(instance.GameDir))
-                return FailUninstall(Loc.F("当前实例的游戏目录已不存在或被移动：{0}", instance.GameDir));
+            if (!Directory.Exists(instance.EffectiveGameDir))
+                return FailUninstall(Loc.F("当前实例的游戏目录已不存在或被移动：{0}", instance.EffectiveGameDir));
 
             var record = FindRecord(instance, type, packageName);
 
@@ -462,9 +462,9 @@ public static class PackageInstaller
     {
         var result = new List<RevertPoint>();
 
-        if (instance is null || !Directory.Exists(instance.GameDir)) return result;
+        if (instance is null || !Directory.Exists(instance.EffectiveGameDir)) return result;
 
-        var root = PathGuard.NormalizeRoot(instance.GameDir);
+        var root = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
         var groups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 
@@ -518,9 +518,9 @@ public static class PackageInstaller
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (wanted.Count == 0) return (0, 0);
-        if (!Directory.Exists(instance.GameDir)) return (0, 0);
+        if (!Directory.Exists(instance.EffectiveGameDir)) return (0, 0);
 
-        var root = PathGuard.NormalizeRoot(instance.GameDir);
+        var root = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
         var deleted = 0;
         var failed = 0;
 
@@ -566,10 +566,10 @@ public static class PackageInstaller
             if (instance is null) return FailUninstall(Loc.T("未指定实例"));
             if (string.IsNullOrWhiteSpace(stamp)) return FailUninstall(Loc.T("未指定要回退的时间点"));
 
-            if (!Directory.Exists(instance.GameDir))
-                return FailUninstall(Loc.F("当前实例的游戏目录已不存在或被移动：{0}", instance.GameDir));
+            if (!Directory.Exists(instance.EffectiveGameDir))
+                return FailUninstall(Loc.F("当前实例的游戏目录已不存在或被移动：{0}", instance.EffectiveGameDir));
 
-            var root = PathGuard.NormalizeRoot(instance.GameDir);
+            var root = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
             var pairs = new List<(string Backup, string Target)>();
 
             foreach (var file in Directory.EnumerateFiles(root, "*" + BakMarker + "*", SearchOption.AllDirectories))
@@ -585,7 +585,7 @@ public static class PackageInstaller
             if (pairs.Count == 0)
                 return FailUninstall(Loc.T("这个时间点已经没有可回退的备份文件了（可能已被清理或恢复过）。"));
 
-            var journal = new OperationJournal(Paths.ScratchFor(instance.GameDir));
+            var journal = new OperationJournal(Paths.ScratchFor(instance.EffectiveGameDir));
             var restored = 0;
             var failed = 0;
 
@@ -707,7 +707,7 @@ public static class PackageInstaller
         if (restoredTargets.Count == 0) return 0;
 
         var removed = 0;
-        var root = PathGuard.NormalizeRoot(instance.GameDir);
+        var root = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
 
         foreach (var record in InstallRecordStore.List(instance))
         {
@@ -760,8 +760,8 @@ public static class PackageInstaller
         string packageName, InstallRecord record, IReadOnlyList<string> files,
         IProgress<ProgressSample>? progress, CancellationToken token)
     {
-        var journal = new OperationJournal(Paths.ScratchFor(instance.GameDir));
-        var targetRoot = PathGuard.NormalizeRoot(instance.GameDir);
+        var journal = new OperationJournal(Paths.ScratchFor(instance.EffectiveGameDir));
+        var targetRoot = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
 
         var deleted = 0;
         var deleteFailed = 0;
@@ -901,8 +901,8 @@ public static class PackageInstaller
 
     private static UninstallOutcome UninstallFull(GameInstance instance, IProgress<ProgressSample>? progress, CancellationToken token)
     {
-        var targetRoot = PathGuard.NormalizeRoot(instance.GameDir);
-        var journal = new OperationJournal(Paths.ScratchFor(instance.GameDir));
+        var targetRoot = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
+        var journal = new OperationJournal(Paths.ScratchFor(instance.EffectiveGameDir));
 
         try
         {
@@ -967,9 +967,9 @@ public static class PackageInstaller
     private static UninstallOutcome UninstallMap(GameInstance instance, string packageName,
         IProgress<ProgressSample>? progress, CancellationToken token)
     {
-        var gameRoot = PathGuard.NormalizeRoot(instance.GameDir);
+        var gameRoot = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
         var mapsCustom = Path.Combine(gameRoot, "Maps", "Custom");
-        var journal = new OperationJournal(Paths.ScratchFor(instance.GameDir));
+        var journal = new OperationJournal(Paths.ScratchFor(instance.EffectiveGameDir));
 
         var candidates = new List<string>();
         var record = FindRecord(instance, PackageType.Map, packageName);

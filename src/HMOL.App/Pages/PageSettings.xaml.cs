@@ -1193,7 +1193,7 @@ public partial class PageSettings : LauncherPage
     {
         if (TxtNickname is null) return;
 
-        var gameDir = InstanceManager.Current?.GameDir;
+        var gameDir = InstanceManager.Current?.EffectiveGameDir;
         var handle = CnCNetProfile.ReadHandle(gameDir);
 
         if (handle is not null && !string.Equals(handle, SettingsStore.Current.Nickname, StringComparison.Ordinal))
@@ -1242,7 +1242,7 @@ public partial class PageSettings : LauncherPage
             Log.Info(Loc.T("已更新联机昵称设置"));
         }
 
-        var gameDir = InstanceManager.Current?.GameDir;
+        var gameDir = InstanceManager.Current?.EffectiveGameDir;
 
         if (string.IsNullOrWhiteSpace(gameDir) || nickname.Length == 0)
         {
@@ -1267,7 +1267,7 @@ public partial class PageSettings : LauncherPage
         if (LabNicknameHint is null) return;
 
         var nickname = SettingsStore.Current.Nickname;
-        var gameDir = InstanceManager.Current?.GameDir;
+        var gameDir = InstanceManager.Current?.EffectiveGameDir;
         var file = CnCNetProfile.SettingsFileOf(gameDir);
 
         var head = string.IsNullOrWhiteSpace(nickname)

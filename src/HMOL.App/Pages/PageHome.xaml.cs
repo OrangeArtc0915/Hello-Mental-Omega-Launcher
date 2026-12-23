@@ -36,7 +36,7 @@ public sealed class SwitchRowItem
 
     public string Name => Instance.Name;
 
-    public string GameDir => Instance.GameDir;
+    public string GameDir => Instance.EffectiveGameDir;
 
     public bool IsCurrent => ReferenceEquals(Instance, InstanceStore.Current);
 
@@ -1145,8 +1145,8 @@ public partial class PageHome : LauncherPage
         if (LabSimpleInstance is not null)
             LabSimpleInstance.Text = instance.IsValid ? instance.Name : Loc.F("{0}（目录不可用）", instance.Name);
 
-        LabPath.Text = instance.GameDir;
-        LabPath.ToolTip = instance.GameDir;
+        LabPath.Text = instance.EffectiveGameDir;
+        LabPath.ToolTip = instance.EffectiveGameDir;
         LabSummary.Text = instance.Summary;
 
         LabNote.Text = instance.Note;

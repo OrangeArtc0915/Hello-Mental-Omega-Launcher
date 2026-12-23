@@ -57,6 +57,21 @@ public sealed class GameInstance
 
     private List<InstanceVersion> _versions = [];
 
+    /// <summary>
+    /// 是否开启版本隔离。开启后 HMOL 为本实例维护一个独立的游戏运行目录：
+    /// 存档、配置、地图、已安装包与日志都落在隔离目录里；原始游戏目录保持只读不变。
+    /// </summary>
+    public bool IsolationEnabled { get; set; }
+
+    /// <summary>隔离目录（实际启动游戏用的完整游戏目录）；开启隔离时由 HMOL 创建并维护。</summary>
+    public string IsolatedGameDir { get; set; } = string.Empty;
+
+    /// <summary>实际使用的游戏目录：开启版本隔离时走隔离目录，否则走原始游戏目录。</summary>
+    [JsonIgnore]
+    public string EffectiveGameDir => IsolationEnabled && !string.IsNullOrWhiteSpace(IsolatedGameDir)
+        ? IsolatedGameDir
+        : GameDir;
+
     /// <summary>是不是配了多个版本（启动时要先选版本）。</summary>
     [JsonIgnore]
     public bool HasMultipleVersions => Versions.Count > 1;

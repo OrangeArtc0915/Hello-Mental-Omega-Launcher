@@ -80,9 +80,10 @@ public static class HmolSessionStamp
     private static List<string> ResolveDirectories(GameInstance instance, string? executable)
     {
         var directories = new List<string>();
+        var gameDir = instance.EffectiveGameDir;
 
-        var resolved = GameLocator.ResolveExecutable(instance.GameDir, executable)
-                       ?? (string.IsNullOrWhiteSpace(executable) ? instance.ExecutablePath : null);
+        var resolved = GameLocator.ResolveExecutable(gameDir, executable)
+                       ?? (string.IsNullOrWhiteSpace(executable) ? gameDir : null);
 
         if (!string.IsNullOrWhiteSpace(resolved))
         {
@@ -90,7 +91,7 @@ public static class HmolSessionStamp
             if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory)) directories.Add(directory);
         }
 
-        var clientDirectory = Path.Combine(instance.GameDir, "Resources");
+        var clientDirectory = Path.Combine(gameDir, "Resources");
         if (Directory.Exists(clientDirectory)) directories.Add(clientDirectory);
 
         return directories

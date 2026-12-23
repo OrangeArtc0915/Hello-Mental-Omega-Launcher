@@ -199,8 +199,6 @@ public partial class App : Application
             {
                 await LauncherUpdateFlow.StartupCheckAsync(window, updateFailure, silenced: quiet);
 
-                if (!quiet) ShowEndOfLineNotice(window);
-
                 if (!quiet) window.ShowTutorialHintOnce();
             }));
 
@@ -210,22 +208,6 @@ public partial class App : Application
                 DebugCapture.Attach(window, capturePath!, e.Args);
 #endif
         }
-    }
-
-    /// <summary>
-    /// v1.6.x 收尾公告：只在第一次启动（显示主窗口）时提示一次，之后不再弹窗；
-    /// 主页顶部那条常驻说明不受影响。开机自启驻留托盘与截图自检走不到这里。
-    /// </summary>
-    private static void ShowEndOfLineNotice(Window owner)
-    {
-        var settings = SettingsStore.Current;
-        if (settings.FinalNoticeShown) return;
-
-        settings.FinalNoticeShown = true;
-        SettingsStore.Save();
-
-        ChoiceWindow.Info(owner, Loc.T("开发计划"),
-            Loc.T("v1.6.x 将是最后一个版本，之后只修复 BUG，不再更新新内容。"));
     }
 
     // ————— 门锁（远程开关）—————

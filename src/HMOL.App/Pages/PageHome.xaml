@@ -55,45 +55,9 @@
         「窗口够大时铺满（弹性行 PanHomeStage 仍拉伸，百分比基准不塌），装不下时才滚动」。
     -->
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <!--
-            v1.6.x 收尾公告：常驻在主页最上方，不参与主页自由定位，也不进布局方案。
-        -->
-        <Border Grid.Row="0"
-                Margin="24,10,24,0"
-                Padding="12,7"
-                Background="{DynamicResource Accent.Faint}"
-                CornerRadius="{DynamicResource Radius.Item}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <svg:SvgIcon Grid.Column="0"
-                             Width="16"
-                             Height="16"
-                             Margin="0,1,0,0"
-                             VerticalAlignment="Top"
-                             Icon="lucide/info"
-                             IconBrush="{DynamicResource Accent.Base}" />
-                <TextBlock Grid.Column="1"
-                           Margin="10,0,0,0"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           TextWrapping="Wrap"
-                           Foreground="{DynamicResource Text.Secondary}"
-                           Text="{loc:T 'v1.6.x 是最后一个版本，之后只修复 BUG，不再更新新内容。'}" />
-            </Grid>
-        </Border>
-
         <ScrollViewer x:Name="ScrollHome"
-                  Grid.Row="1"
-                  Margin="0,12,0,6"
+                  Grid.Row="0"
+                  Margin="0,10,0,6"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
         <!--

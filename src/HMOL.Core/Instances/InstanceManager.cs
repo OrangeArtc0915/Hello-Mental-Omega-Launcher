@@ -28,7 +28,7 @@ public static class InstanceManager
     /// <summary>新增实例（对应旧版 add_instance）。</summary>
     public static InstanceResult Add(string name, string? path, string note = "",
         GameKind kind = GameKind.MentalOmega, string? executable = null,
-        IReadOnlyList<InstanceVersion>? versions = null)
+        IReadOnlyList<InstanceVersion>? versions = null, bool isolateData = false)
     {
         var instanceName = (name ?? string.Empty).Trim();
         var gameDir = GameLocator.NormalizePath(path);
@@ -58,8 +58,8 @@ public static class InstanceManager
             }
         }
 
-        // 同一目录多实例：默认禁止；打开「同文件夹多实例」后放行（各实例绑定不同主程序，启动时选版本）
-        if (!SettingsStore.Current.AllowSharedGameDir &&
+        // 同一目录多实例：默认禁止；打开「同文件夹多实例」或本实例开启版本隔离后放行
+        if (!isolateData && !SettingsStore.Current.AllowSharedGameDir &&
             All.Any(item => GameLocator.IsSamePath(item.GameDir, gameDir)))
             return new InstanceResult(false, Loc.T("该游戏路径已被其他实例使用"));
 
@@ -69,10 +69,14 @@ public static class InstanceManager
             GameDir = gameDir,
             Note = (note ?? string.Empty).Trim(),
             Kind = kind,
-            Executable = NormalizeExecutable(gameDir, executable)
+            Executable = NormalizeExecutable(gameDir, executable),
+            IsolationEnabled = isolateData
         };
 
         ApplyVersions(instance, versions);
+
+        if (isolateData && !IsolationService.EnsureProfile(instance, out var isolationError))
+            return new InstanceResult(false, Loc.F("创建版本隔离目录失败：{0}", isolationError));
 
         EnsureDirectories(instance);
         InstanceStore.Upsert(instance);
@@ -111,7 +115,7 @@ public static class InstanceManager
     /// </summary>
     public static InstanceResult Update(string instanceId, string? newName = null, string? newPath = null,
         string? newNote = null, GameKind? newKind = null, string? newExecutable = null,
-        IReadOnlyList<InstanceVersion>? newVersions = null)
+        IReadOnlyList<InstanceVersion>? newVersions = null, bool? newIsolationEnabled = null)
     {
         var instance = InstanceStore.FindById(instanceId);
         if (instance is null) return new InstanceResult(false, Loc.T("实例不存在"));
@@ -151,6 +155,11 @@ public static class InstanceManager
         }
 
         var pathChanged = newPath is not null && !GameLocator.IsSamePath(newPath, instance.GameDir);
+        var targetIsolationEnabled = newIsolationEnabled ?? instance.IsolationEnabled;
+
+        if (pathChanged && instance.IsolationEnabled && targetIsolationEnabled)
+            return new InstanceResult(false, Loc.T("已开启版本隔离的实例不能直接修改游戏目录，请先关闭版本隔离再改目录。"));
+
         var kindChanged = newKind is not null && newKind.Value != instance.Kind;
         var executableChanged = newExecutable is not null &&
                                 !string.Equals(NormalizeExecutable(instance.GameDir, newExecutable),
@@ -164,7 +173,7 @@ public static class InstanceManager
             if (!GameLocator.IsGameDirectory(targetDir, targetKind, targetExecutable))
                 return new InstanceResult(false, InvalidDirectoryMessage(targetKind, targetExecutable));
 
-            if (pathChanged && !SettingsStore.Current.AllowSharedGameDir &&
+            if (pathChanged && !targetIsolationEnabled && !SettingsStore.Current.AllowSharedGameDir &&
                 All.Any(item => !ReferenceEquals(item, instance) &&
                                 GameLocator.IsSamePath(item.GameDir, targetDir)))
                 return new InstanceResult(false, Loc.T("该游戏路径已被其他实例使用"));
@@ -179,6 +188,31 @@ public static class InstanceManager
         }
 
         if (newNote is not null) instance.Note = newNote.Trim();
+
+        if (newIsolationEnabled is not null)
+        {
+            if (newIsolationEnabled.Value)
+            {
+                var previousEnabled = instance.IsolationEnabled;
+                var previousDir = instance.IsolatedGameDir;
+                instance.IsolationEnabled = true;
+
+                if (!IsolationService.EnsureProfile(instance, out var isolationError))
+                {
+                    instance.IsolationEnabled = previousEnabled;
+                    instance.IsolatedGameDir = previousDir;
+                    return new InstanceResult(false, Loc.F("创建版本隔离目录失败：{0}", isolationError));
+                }
+            }
+            else
+            {
+                instance.IsolationEnabled = false;
+            }
+        }
+        else if (instance.IsolationEnabled && !IsolationService.EnsureProfile(instance, out var ensureError))
+        {
+            return new InstanceResult(false, Loc.F("隔离目录不可用：{0}", ensureError));
+        }
 
         InstanceStore.Upsert(instance);
 
@@ -237,6 +271,8 @@ public static class InstanceManager
 
         if (!InstanceStore.Delete(instance, out var error))
             return new InstanceResult(false, Loc.F("删除实例时出错：{0}", error));
+
+        IsolationService.DeleteProfile(instance);
 
         return new InstanceResult(true, Loc.F("实例「{0}」已删除", name));
     }

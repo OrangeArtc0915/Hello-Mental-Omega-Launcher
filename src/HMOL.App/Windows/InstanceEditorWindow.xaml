@@ -183,6 +183,24 @@
                 </StackPanel>
             </StackPanel>
 
+            <!-- 版本隔离：为本实例创建独立运行目录，本体只读不变 -->
+            <StackPanel Margin="0,12,0,0" Orientation="Horizontal">
+                <TextBlock VerticalAlignment="Center"
+                           FontSize="12"
+                           Foreground="{DynamicResource Text.Secondary}"
+                           Text="{loc:T '版本隔离'}" />
+                <c:OutlineButton x:Name="BtnIsolation"
+                                 Margin="10,0,0,0"
+                                 Padding="12,5"
+                                 FontSize="12.5"
+                                 Click="OnToggleIsolationClick" />
+            </StackPanel>
+            <TextBlock Margin="0,6,0,0"
+                       FontSize="11.5"
+                       Foreground="{DynamicResource Text.Tertiary}"
+                       TextWrapping="Wrap"
+                       Text="{loc:T '开启后 HMOL 会为本实例创建独立的隔离目录：存档、配置、地图、已安装包和日志都与本体及其它实例分开；原始游戏目录保持只读不改，大体积资源通过硬链接共享，不额外占用磁盘。'}" />
+
             <!-- 同文件夹多实例：同一目录里的另一个版本各建一个实例（默认关闭） -->
             <StackPanel Margin="0,12,0,0" Orientation="Horizontal">
                 <TextBlock VerticalAlignment="Center"

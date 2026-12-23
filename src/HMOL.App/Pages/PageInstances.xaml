@@ -204,7 +204,7 @@
                                                    Foreground="{DynamicResource Text.Secondary}"
                                                    Text="{Binding GameDir}"
                                                    TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding GameDir}" />
+                                                   ToolTip="{Binding GameDirToolTip}" />
                                     </StackPanel>
 
                                     <!-- 备注 -->
@@ -246,6 +246,14 @@
                                                          Tag="{Binding Instance}"
                                                          Tone="Plain"
                                                          Click="OnOpenDirClick" />
+                                        <c:OutlineButton Margin="6,6,0,0"
+                                                         Padding="10,5"
+                                                         Content="{loc:T '隔离目录'}"
+                                                         FontSize="12.5"
+                                                         Tag="{Binding Instance}"
+                                                         Tone="Plain"
+                                                         Click="OnOpenIsolatedDirClick"
+                                                         Visibility="{Binding IsIsolated, Converter={StaticResource BoolToVis}}" />
                                         <c:OutlineButton Margin="6,6,0,0"
                                                          Padding="10,5"
                                                          Content="{loc:T '编辑'}"

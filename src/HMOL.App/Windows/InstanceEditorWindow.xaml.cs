@@ -30,6 +30,9 @@ public partial class InstanceEditorWindow : Window
     /// <summary>true = 多版本模式（显示版本列表）；false = 单版本模式（只显示主程序输入框）。</summary>
     private bool _versionMode;
 
+    /// <summary>本实例是否开启版本隔离。</summary>
+    private bool _isolationEnabled;
+
     /// <summary>一行版本：一个可执行文件 + 用户给它起的名字（存在 NameBox 里）。</summary>
     private sealed record VersionRow(TextBox NameBox, string Executable);
 
@@ -50,6 +53,7 @@ public partial class InstanceEditorWindow : Window
             TxtGameDir.Text = instance.GameDir;
             TxtNote.Text = instance.Note;
             _kind = instance.Kind;
+            _isolationEnabled = instance.IsolationEnabled;
 
             if (instance.Versions.Count > 1)
             {
@@ -72,6 +76,7 @@ public partial class InstanceEditorWindow : Window
         ApplyVersionMode();
         UpdateKindButtons();
         RefreshSharedDir();
+        RefreshIsolation();
         Validate();
     }
 
@@ -92,6 +97,9 @@ public partial class InstanceEditorWindow : Window
 
     /// <summary>用户配置的版本列表（空表示按类型自动探测，否则启动游戏时按名字选版本）。</summary>
     public IReadOnlyList<InstanceVersion> Versions { get; private set; } = [];
+
+    /// <summary>用户是否选择开启版本隔离。</summary>
+    public bool IsolationEnabled => _isolationEnabled;
 
     private void OnNameChanged(object sender, TextChangedEventArgs e) => Validate();
 
@@ -399,6 +407,22 @@ public partial class InstanceEditorWindow : Window
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => DialogResult = false;
 
+    /// <summary>「版本隔离」开关的文案与状态。</summary>
+    private void RefreshIsolation()
+    {
+        if (BtnIsolation is null) return;
+
+        BtnIsolation.Content = _isolationEnabled ? Loc.T("已开启") : Loc.T("已关闭");
+        BtnIsolation.Tone = _isolationEnabled ? ButtonTone.Solid : ButtonTone.Outline;
+    }
+
+    private void OnToggleIsolationClick(object sender, RoutedEventArgs e)
+    {
+        _isolationEnabled = !_isolationEnabled;
+        RefreshIsolation();
+        Validate();
+    }
+
     /// <summary>「同文件夹多实例」开关的文案与状态。</summary>
     private void RefreshSharedDir()
     {
@@ -491,10 +515,10 @@ public partial class InstanceEditorWindow : Window
             !string.Equals(item.Id, _editingId, StringComparison.OrdinalIgnoreCase) &&
             GameLocator.IsSamePath(item.GameDir, normalized));
 
-        if (duplicatedPath && !SettingsStore.Current.AllowSharedGameDir)
+        if (duplicatedPath && !_isolationEnabled && !SettingsStore.Current.AllowSharedGameDir)
         {
             Fail(Loc.T("该游戏目录已被其他实例使用。") +
-                 Loc.T("要让两个实例共用这个目录（例如两套包组合），把下面的「同文件夹多实例」打开即可；只是想加同一个文件夹里的另一个版本，请用上面的「添加版本」。"));
+                 Loc.T("要让两个实例共用这个目录，可以打开上面的「版本隔离」（各用独立存档/配置），或打开下面的「同文件夹多实例」；只是想加同一个文件夹里的另一个版本，请用上面的「添加版本」。"));
             return false;
         }
 
@@ -522,11 +546,22 @@ public partial class InstanceEditorWindow : Window
             tone = "Status.Success";
         }
 
-        // 目录已被别的实例占用（开关开着才会走到这里）：讲清共用关系，免得以为互不影响
+        // 目录已被别的实例占用：讲清隔离 / 共用关系，免得以为互不影响
         if (duplicatedPath)
         {
-            state += "\n" + Loc.T("该目录已有其它实例：两者共用同一游戏目录与备份，但各自的「已安装包」记录相互独立。");
-            tone = "Status.Warn";
+            if (_isolationEnabled)
+            {
+                state += "\n" + Loc.T("该目录已有其它实例：本实例已开启版本隔离，会使用独立的隔离目录，存档、配置与已安装包互不影响。");
+            }
+            else
+            {
+                state += "\n" + Loc.T("该目录已有其它实例：两者共用同一游戏目录与备份，但各自的「已安装包」记录相互独立。");
+                tone = "Status.Warn";
+            }
+        }
+        else if (_isolationEnabled)
+        {
+            state += "\n" + Loc.T("版本隔离已开启：启动时会使用 HMOL 创建的独立隔离目录，原始游戏目录不会被修改。");
         }
 
         LabDirState.Text = state;
