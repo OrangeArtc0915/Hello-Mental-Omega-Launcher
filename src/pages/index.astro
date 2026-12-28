@@ -1,0 +1,230 @@
+---
+import { Icon } from "astro-icon/components";
+import { changelogEntries } from "../data/hmol-changelog";
+import { docsUrl } from "../data/hmol-docs";
+import { hmol } from "../data/hmol-info";
+import MainGridLayout from "../layouts/MainGridLayout.astro";
+import { url } from "../utils/url-utils";
+
+const downloadHref = url("/download/");
+const docsHref = url("/docs/");
+const faqHref = url("/faq/");
+const changelogHref = url("/changelog/");
+const iconSrc = url("/brand/app-icon.png");
+
+const latest = changelogEntries[0];
+
+const features = [
+	{
+		icon: "material-symbols:dashboard-customize-outline-rounded",
+		title: "实例管理",
+		desc: "一个启动器管理多个游戏实例，支持心灵终结、原版红警 2 与尤里的复仇；选择目录自动识别游戏类型，可置顶、打标签、排序。",
+	},
+	{
+		icon: "material-symbols:monitor-heart-outline-rounded",
+		title: "游戏体检与修复",
+		desc: "只读检查主程序、核心文件、分辨率与版本隔离状态；游戏类型、隔离目录、分辨率等问题可直接修复，修改 ini 前自动备份。",
+	},
+	{
+		icon: "material-symbols:inventory-2-outline-rounded",
+		title: "包管理与包层",
+		desc: "按 INI、地图、任务、插件四类安装与卸载资源包；隔离实例可为每个包单独启用或禁用，并查看改动文件。",
+	},
+	{
+		icon: "material-symbols:layers-outline-rounded",
+		title: "包组合方案",
+		desc: "把常用的包组合保存为方案，一键切换启用状态，支持导出导入 JSON 与分享码。",
+	},
+	{
+		icon: "material-symbols:save-outline-rounded",
+		title: "存档与备份",
+		desc: "备份、还原存档，支持导出与导入 zip；用户备份与原版备份集中管理。",
+	},
+	{
+		icon: "material-symbols:groups-outline-rounded",
+		title: "联机",
+		desc: "内置联机页面，支持 EasyTier 与 n2n 组网，可创建或加入房间、在大厅交流与传输文件；组网组件按需下载。",
+	},
+	{
+		icon: "material-symbols:palette-outline",
+		title: "外观与小组件",
+		desc: "多套主题与强调色、定时切换明暗、自定义全局快捷键；主页小组件可在布局编辑器里拖动、缩放与隐藏。",
+	},
+	{
+		icon: "material-symbols:speed-rounded",
+		title: "性能",
+		desc: "一键性能模式，可限制动画帧率、自动回收离屏页面、缓存实例体积数据，并按需切换日志级别。",
+	},
+];
+
+const screenshots = [
+	{ src: url("/brand/screenshots/home.png"), alt: "主页" },
+	{ src: url("/brand/screenshots/instances.png"), alt: "实例管理" },
+	{ src: url("/brand/screenshots/packages.png"), alt: "包管理" },
+	{ src: url("/brand/screenshots/multiplayer.png"), alt: "联机" },
+];
+
+const helpLinks = [
+	{
+		title: "安装指南",
+		desc: "下载、解压与首次启动",
+		href: docsUrl("installation"),
+	},
+	{
+		title: "使用说明",
+		desc: "各页面功能与日常操作",
+		href: docsUrl("user-guide"),
+	},
+	{
+		title: "常见问题",
+		desc: "安装、启动、包管理与联机",
+		href: faqHref,
+	},
+];
+---
+
+<MainGridLayout
+	description={`Hello Mental Omega Launcher（HMOL）${hmol.versionDisplay} —— 面向《心灵终结》玩家的 Windows 启动器，支持多实例管理、游戏体检与修复、资源包与包层、存档备份和联机。`}
+>
+	<section class="card-base px-6 md:px-9 py-8 md:py-10 mb-8">
+		<div class="flex flex-col md:flex-row md:items-center gap-6 md:gap-8">
+			<img
+				src={iconSrc}
+				alt="HMOL 程序图标"
+				width="96"
+				height="96"
+				class="w-20 h-20 md:w-24 md:h-24 rounded-2xl object-contain shrink-0"
+				loading="eager"
+			/>
+			<div class="flex-1">
+				<h1 class="text-4xl md:text-5xl font-bold text-black/90 dark:text-white/90 mb-1">
+					HMOL
+				</h1>
+				<p class="text-base text-black/45 dark:text-white/65 mb-3">
+					{hmol.name}
+				</p>
+				<p class="text-lg text-black/70 dark:text-white/75 mb-6 max-w-2xl">
+					为《心灵终结》玩家做的 Windows 启动器：管理多个游戏实例，安装与备份资源包，和好友组网联机。
+				</p>
+				<div class="flex flex-wrap items-center gap-3">
+					<a
+						href={downloadHref}
+						class="inline-flex items-center gap-2 rounded-lg px-6 h-12 font-bold text-white bg-[var(--primary)] hover:opacity-90 transition"
+					>
+						<Icon name="material-symbols:download-rounded" class="text-[1.25rem]"></Icon>
+						下载 {hmol.versionDisplay}
+					</a>
+					<a
+						href={docsHref}
+						class="inline-flex items-center gap-2 rounded-lg px-6 h-12 font-bold border border-black/10 dark:border-white/15 text-black/75 dark:text-white/80 hover:border-[var(--primary)] hover:text-[var(--primary)] transition"
+					>
+						<Icon name="material-symbols:menu-book-rounded" class="text-[1.25rem]"></Icon>
+						查看文档
+					</a>
+				</div>
+				<p class="text-sm text-black/45 dark:text-white/65 mt-4">
+					Windows 10 1809+ / 11 x64 · 免安装 .NET
+					{latest && (
+						<>
+							· <a class="link text-[var(--primary)]" href={latest.href}>{latest.dateText} 更新</a>
+						</>
+					)}
+				</p>
+			</div>
+		</div>
+	</section>
+
+	<section class="mb-10">
+		<h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
+			主要功能
+		</h2>
+		<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+			{
+				features.map((feature) => (
+					<div class="card-base p-5 border border-black/5 dark:border-white/5">
+						<Icon
+							name={feature.icon}
+							class="text-[1.75rem] text-[var(--primary)] mb-3"
+						/>
+						<h3 class="font-semibold text-black/90 dark:text-white/90 mb-2">
+							{feature.title}
+						</h3>
+						<p class="text-sm text-black/60 dark:text-white/65 leading-relaxed">
+							{feature.desc}
+						</p>
+					</div>
+				))
+			}
+		</div>
+	</section>
+
+	<section class="mb-10">
+		<h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
+			界面预览
+		</h2>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+			{
+				screenshots.map((shot) => (
+					<figure class="card-base border border-black/5 dark:border-white/5">
+						<img
+							src={shot.src}
+							alt={`HMOL ${shot.alt}界面`}
+							class="w-full h-auto"
+							loading="lazy"
+							decoding="async"
+						/>
+						<figcaption class="px-4 py-2 text-sm text-black/50 dark:text-white/65">
+							{shot.alt}
+						</figcaption>
+					</figure>
+				))
+			}
+		</div>
+	</section>
+
+	{
+		latest && (
+			<section class="card-base p-6 mb-10 border border-black/5 dark:border-white/5">
+				<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+					<h2 class="text-2xl font-bold text-black/90 dark:text-white/90">
+						最新更新
+					</h2>
+					<a class="link text-sm text-[var(--primary)]" href={changelogHref}>
+						全部更新日志 →
+					</a>
+				</div>
+				<a
+					href={latest.href}
+					class="group block rounded-xl p-4 -mx-4 hover:bg-[var(--btn-plain-bg-hover)] transition-colors"
+				>
+					<div class="text-sm text-black/45 dark:text-white/65 mb-1">
+						{latest.version && <span class="mr-2">{latest.version}</span>}
+						{latest.dateText}
+					</div>
+					<h3 class="text-lg font-semibold text-black/90 dark:text-white/90 group-hover:text-[var(--primary)] transition-colors mb-2">
+						{latest.title}
+					</h3>
+					<p class="text-sm text-black/60 dark:text-white/65">
+						实例管理整合、游戏体检与修复、包层与组合方案、存档与备份拆分、外观与性能优化。
+					</p>
+				</a>
+			</section>
+		)
+	}
+
+	<section class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+		{
+			helpLinks.map((item) => (
+				<a
+					href={item.href}
+					class="card-base group p-5 border border-black/5 dark:border-white/5 hover:border-[var(--primary)] transition-colors"
+				>
+					<h3 class="font-semibold text-black/90 dark:text-white/90 group-hover:text-[var(--primary)] transition-colors mb-1">
+						{item.title}
+					</h3>
+					<p class="text-sm text-black/50 dark:text-white/65">{item.desc}</p>
+				</a>
+			))
+		}
+	</section>
+</MainGridLayout>

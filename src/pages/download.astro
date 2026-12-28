@@ -1,19 +1,5 @@
 ---
-/**
- * /download/ 下载页
- *
- * 事实来源（全部取自仓库，页面不手写版本号）：
- * - 版本号 / 作者 / 仓库 / QQ 群：src/HMOL.Core/App/AppInfo.cs（构建时自动读取，见 src/data/hmol-info.ts）
- * - 产物名、目标平台、运行方式、压缩包组成：build.bat
- * - 平台与权限：src/HMOL.App/app.manifest（supportedOS = Windows 10/11）
- * - 随包组件：docs/third-party.md、仓库根 runtime/ 目录清单
- * - 安装后的游戏侧流程：src/content/posts/hmol-install-guide.md
- *
- * 版式沿用主题原有页面（同 archive / projects / resources 的卡片与配色写法），
- * 未引入新的视觉样式。
- */
 import { latestChangelogDate } from "../data/hmol-changelog";
-import { docsUrl } from "../data/hmol-docs";
 import {
 	hmol,
 	packageContents,
@@ -22,37 +8,25 @@ import {
 } from "../data/hmol-info";
 import MainGridLayout from "../layouts/MainGridLayout.astro";
 import { url } from "../utils/url-utils";
-import { Icon } from "astro-icon/components";
 
-const installGuideHref = url("/posts/hmol-install-guide/");
 const faqHref = url("/faq/");
 const changelogHref = url("/changelog/");
 const docsHref = url("/docs/");
 const iconSrc = url("/brand/app-icon.png");
 
 const screenshots = [
-	{ src: url("/brand/screenshots/home.png"), alt: "HMOL 主页界面" },
-	{ src: url("/brand/screenshots/instances.png"), alt: "HMOL 实例管理界面" },
-	{ src: url("/brand/screenshots/packages.png"), alt: "HMOL 包管理界面" },
-	{ src: url("/brand/screenshots/multiplayer.png"), alt: "HMOL 联机界面" },
+	{ src: url("/brand/screenshots/home.png"), alt: "主页" },
+	{ src: url("/brand/screenshots/instances.png"), alt: "实例管理" },
+	{ src: url("/brand/screenshots/packages.png"), alt: "包管理" },
+	{ src: url("/brand/screenshots/multiplayer.png"), alt: "联机" },
 ];
 
-// 发行信息（表格行）
 const releaseRows = [
-	{
-		label: "版本号",
-		value: `${hmol.versionDisplay}（AppInfo.Version = ${hmol.version}）`,
-	},
+	{ label: "版本号", value: hmol.versionDisplay },
 	{ label: "发行包", value: hmol.zipName },
-	{ label: "目标平台", value: "win-x64（64 位）" },
-	{
-		label: "构建方式",
-		value:
-			"dotnet publish -r win-x64 --self-contained true -p:PublishSingleFile=true",
-	},
+	{ label: "目标平台", value: "Windows x64（Windows 10 1809+ / 11）" },
 ];
 
-// 与 hmol-install-guide.md 相衔接的「本发行方式」步骤（压缩包 / 绿色版流程）
 const installSteps = [
 	{
 		title: "下载压缩包",
@@ -60,359 +34,254 @@ const installSteps = [
 	},
 	{
 		title: "完整解压",
-		desc: "把压缩包**整体解压**到一个可写目录（例如 D:\\HMOL\\）。程序数据（实例、备份、配置、日志）都保存在该目录内，卸载时直接删目录即可。",
+		desc: "把压缩包整体解压到一个可写目录（例如 D:\\HMOL\\）。实例、备份、配置与日志都保存在该目录内，卸载时直接删除目录即可。",
 	},
 	{
 		title: "双击运行",
-		desc: "双击目录内的 HMOL.exe 启动（无需安装程序、无需另装 .NET）。exe 已带代码签名，证书未装进本机受信任存储时被 SmartScreen 拦下，选「仍要运行」即可。",
+		desc: "双击目录内的 HMOL.exe 启动，无需安装程序，也无需另装 .NET。若被 SmartScreen 拦下，选「仍要运行」。",
 	},
 	{
-		title: "首次启动",
-		desc: "双击后程序按普通权限启动并进入主界面（无需安装程序）。实例、备份、配置与日志都保存**在启动器目录内**，卸载时直接删除目录即可。",
+		title: "添加实例",
+		desc: "进入「实例管理 → 实例列表」点「新建实例」，选择游戏目录后会自动识别心灵终结 / 原版红警 2 / 尤里的复仇；也可以选一套内置模板快速开始。",
 	},
 	{
-		title: "备份原版游戏文件",
-		desc: "进入实例管理页面，点「备份原版」，选择原版游戏根目录并等待备份完成（视机器性能约 1~3 分钟）。",
+		title: "备份原版并安装资源包",
+		desc: "到「实例管理 → 备份管理」点「备份原版游戏」，再到「实例管理 → 包管理」导入资源包并选择当前实例安装；遇到问题可在「工具与清理」里运行一次游戏体检。",
+	},
+];
+
+const helpRows = [
+	{
+		title: "常见问题",
+		desc: "安装、启动、包管理与联机",
+		href: faqHref,
 	},
 	{
-		title: "添加实例并安装资源包",
-		desc: "在实例管理页添加游戏实例（游戏目录需含 MentalOmegaClient.exe / Mental Omega.exe，或存在 Mental_Omega 子目录）；随后在「包管理」导入资源包并选择实例安装。",
+		title: "文档",
+		desc: "安装、使用、联机与故障排查",
+		href: docsHref,
+	},
+	{
+		title: "提交 Issue",
+		desc: "附版本号、系统版本、复现步骤与日志",
+		href: hmol.githubIssuesUrl,
+		external: true,
+	},
+	{
+		title: "QQ 群",
+		desc: hmol.qqGroup,
+		href: hmol.qqGroupUrl,
+		external: true,
 	},
 ];
 ---
 
 <MainGridLayout
 	title="下载"
-	description={`下载 Hello Mental Omega Launcher（HMOL）${hmol.versionDisplay} —— Windows 10 1809+ / 11 x64 自包含发行包，含 GitHub 与 Gitee 官方渠道。`}
+	description={`下载 Hello Mental Omega Launcher（HMOL）${hmol.versionDisplay} —— Windows 10 1809+ / 11 x64 发行包，含 GitHub 与 Gitee 官方渠道。`}
 >
-	<div
-		class="flex w-full rounded-[var(--radius-large)] overflow-hidden relative min-h-32"
-	>
-		<div class="card-base z-10 px-9 py-6 relative w-full">
-			<!-- 页面标题 -->
-			<div class="flex flex-col items-start justify-center mb-8">
-				<h1
-					class="text-4xl font-bold text-black/90 dark:text-white/90 mb-2 relative
-						before:w-1 before:h-8 before:rounded-md before:bg-[var(--primary)]
-						before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4"
-				>
-					下载 HMOL
-				</h1>
-				<p class="text-lg text-black/60 dark:text-white/60">
-					请仅从本页给出的官方渠道下载。第三方分发版本可能已被修改，请勿使用。
-				</p>
-			</div>
+	<div class="card-base px-6 md:px-9 py-6 w-full">
+		<div class="mb-8">
+			<h1 class="text-4xl font-bold text-black/90 dark:text-white/90 mb-2">
+				下载 HMOL
+			</h1>
+			<p class="text-lg text-black/60 dark:text-white/60">
+				请从官方渠道下载，第三方分发版本可能已被修改。
+			</p>
+		</div>
 
-			<!-- 当前版本 -->
-			<div
-				class="card-base !p-5 border border-black/5 dark:border-white/5 mb-8"
-			>
-				<div class="flex flex-col md:flex-row md:items-center gap-5">
-					<img
-						src={iconSrc}
-						alt="HMOL 程序图标"
-						width="80"
-						height="80"
-						class="w-20 h-20 rounded-lg object-contain shrink-0"
-						loading="eager"
-					/>
-					<div class="flex-1">
-						<div class="flex flex-wrap items-center gap-2 mb-2">
-							<span class="text-2xl font-bold text-black/90 dark:text-white/90">
-								{hmol.versionDisplay}
-							</span>
-							<span class="btn-regular h-6 text-xs px-2 rounded-lg">
-								Windows x64
-							</span>
-							<span class="btn-regular h-6 text-xs px-2 rounded-lg">
-								自包含 · 免安装 .NET
-							</span>
-							{
-								hmol.isLts && (
-									<span class="h-6 text-xs px-2 rounded-lg font-bold text-white bg-[var(--primary)]">
-										LTS
-									</span>
-								)
-							}
-						</div>
-						<p class="text-sm text-black/60 dark:text-white/60">
-							{hmol.name}（HMOL）· 当前源码版本 {hmol.versionDisplay}
-							{latestChangelogDate && (
-								<>
-									· 站内更新日志最近一条：<a
-										class="link text-[var(--primary)]"
-										href={changelogHref}>{latestChangelogDate}</a
-									>
-								</>
-							)}
-						</p>
-						{
-							hmol.isLts && (
-								<p class="text-sm text-black/45 dark:text-white/65 mt-1">
-									{`${hmol.ltsSeries}.x`} 为<strong class="text-[var(--primary)]"
-										>长期支持（LTS）</strong
-									>系列：优先收到修复与兼容性更新。
-								</p>
-							)
-						}
+		<div class="card-base !p-5 border border-black/5 dark:border-white/5 mb-6">
+			<div class="flex flex-col md:flex-row md:items-center gap-5">
+				<img
+					src={iconSrc}
+					alt="HMOL 程序图标"
+					width="80"
+					height="80"
+					class="w-20 h-20 rounded-lg object-contain shrink-0"
+					loading="eager"
+				/>
+				<div class="flex-1">
+					<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-1">
+						<span class="text-2xl font-bold text-black/90 dark:text-white/90">
+							{hmol.versionDisplay}
+						</span>
+						<span class="text-sm text-black/50 dark:text-white/65">
+							Windows x64 · 免安装 .NET
+						</span>
 					</div>
+					<p class="text-sm text-black/60 dark:text-white/60">
+						{hmol.name}
+						{latestChangelogDate && (
+							<>
+								· 最近更新
+								<a class="link text-[var(--primary)]" href={changelogHref}>
+									{latestChangelogDate}
+								</a>
+							</>
+						)}
+					</p>
 				</div>
 			</div>
+		</div>
 
-			<!-- 下载按钮 -->
-			<div class="flex flex-wrap gap-3 mb-4">
+		<div class="flex flex-wrap gap-3 mb-10">
+			<a
+				href={releaseLinks.githubLatest}
+				target="_blank"
+				rel="noopener"
+				class="inline-flex items-center gap-2 rounded-lg px-6 h-12 font-bold text-white bg-[var(--primary)] hover:opacity-90 transition"
+			>
+				从 GitHub 下载（最新版）
+			</a>
+			<a
+				href={releaseLinks.giteeReleases}
+				target="_blank"
+				rel="noopener"
+				class="inline-flex items-center gap-2 rounded-lg px-6 h-12 font-bold border border-black/10 dark:border-white/15 text-black/70 dark:text-white/75 hover:border-[var(--primary)] hover:text-[var(--primary)] transition"
+			>
+				从 Gitee 下载（国内推荐）
+			</a>
+		</div>
+
+		<h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
+			发行信息
+		</h2>
+		<dl class="mb-10">
+			{
+				releaseRows.map((row) => (
+					<div class="flex flex-col sm:flex-row gap-x-4 gap-y-1 py-3 border-t border-black/5 dark:border-white/5">
+						<dt class="text-sm text-black/45 dark:text-white/65 sm:w-32 sm:shrink-0">
+							{row.label}
+						</dt>
+						<dd class="text-sm text-black/75 dark:text-white/75 break-all">
+							{row.value}
+						</dd>
+					</div>
+				))
+			}
+		</dl>
+
+		<h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
+			系统要求
+		</h2>
+		<dl class="mb-10">
+			{
+				systemRequirements.map((item) => (
+					<div class="flex flex-col sm:flex-row gap-x-4 gap-y-1 py-3 border-t border-black/5 dark:border-white/5">
+						<dt class="text-sm text-black/45 dark:text-white/65 sm:w-32 sm:shrink-0">
+							{item.label}
+						</dt>
+						<dd class="text-sm text-black/75 dark:text-white/75">{item.value}</dd>
+					</div>
+				))
+			}
+		</dl>
+
+		<h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
+			发行包里有什么
+		</h2>
+		<div class="card-base !p-5 border border-black/5 dark:border-white/5 mb-4">
+			<p class="text-sm text-black/60 dark:text-white/60">
+				压缩包里只有启动器与许可文件。HMOL.exe 自带 .NET 8 运行时，整体解压到任意可写目录即可使用。组网组件（EasyTier / n2n / TAP 驱动 / WinIPBroadcast）与 7-Zip 不随包分发，首次使用联机时在程序内按需获取。MO 本体与官方补丁请从
 				<a
-					href={releaseLinks.githubLatest}
+					class="link text-[var(--primary)]"
+					href="https://mentalomega.com/"
 					target="_blank"
-					rel="noopener"
-					class="inline-flex items-center gap-2 rounded-lg px-6 h-12 font-bold text-white bg-[var(--primary)] hover:opacity-90 transition"
-				>
-					从 GitHub 下载（最新版）
-				</a>
-				<a
-					href={releaseLinks.giteeReleases}
-					target="_blank"
-					rel="noopener"
-					class="inline-flex items-center gap-2 rounded-lg px-6 h-12 font-bold border border-black/10 dark:border-white/15 text-black/70 dark:text-white/75 hover:border-[var(--primary)] hover:text-[var(--primary)] transition"
-				>
-					从 Gitee 下载（国内推荐）
-				</a>
-			</div>
-			<p class="text-sm text-black/45 dark:text-white/65 mb-10">
-				两个按钮分别指向 GitHub 的「releases/latest」（最新版页面）与 Gitee
-				的发行版列表页，不绑定任何具体版本标签，因此永远落在当前最新发行版上。
+					rel="noopener">心灵终结官网</a
+				>获取。
 			</p>
+		</div>
+		<dl class="mb-10">
+			{
+				packageContents.map((item) => (
+					<div class="flex flex-col sm:flex-row gap-x-4 gap-y-1 py-3 border-t border-black/5 dark:border-white/5">
+						<dt class="text-sm font-medium text-black/85 dark:text-white/85 sm:w-32 sm:shrink-0 break-all">
+							{item.name}
+						</dt>
+						<dd class="text-sm text-black/60 dark:text-white/60">{item.desc}</dd>
+					</div>
+				))
+			}
+		</dl>
 
-			<!-- 发行信息 -->
-			<h2
-				class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4 relative
-					before:w-1 before:h-6 before:rounded-md before:bg-[var(--primary)]
-					before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4"
-			>
-				发行信息
-			</h2>
-			<dl class="mb-10">
-				{
-					releaseRows.map((row) => (
-						<div class="flex flex-col sm:flex-row gap-x-4 gap-y-1 py-3 border-t border-black/5 dark:border-white/5">
-							<dt class="text-sm text-black/45 dark:text-white/65 sm:w-32 sm:shrink-0">
-								{row.label}
-							</dt>
-							<dd class="text-sm text-black/75 dark:text-white/75 break-all">
-								{row.value}
-							</dd>
-						</div>
-					))
-				}
-			</dl>
-
-			<!-- 系统要求 -->
-			<h2
-				class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4 relative
-					before:w-1 before:h-6 before:rounded-md before:bg-[var(--primary)]
-					before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4"
-			>
-				系统要求
-			</h2>
-			<dl class="mb-10">
-				{
-					systemRequirements.map((item) => (
-						<div class="flex flex-col sm:flex-row gap-x-4 gap-y-1 py-3 border-t border-black/5 dark:border-white/5">
-							<dt class="text-sm text-black/45 dark:text-white/65 sm:w-32 sm:shrink-0">
-								{item.label}
-							</dt>
-							<dd class="text-sm text-black/75 dark:text-white/75">{item.value}</dd>
-						</div>
-					))
-				}
-			</dl>
-
-			<!-- 为什么是压缩包 -->
-			<h2
-				class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4 relative
-					before:w-1 before:h-6 before:rounded-md before:bg-[var(--primary)]
-					before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4"
-			>
-				发行包里有什么
-			</h2>
-			<div
-				class="card-base !p-5 border border-black/5 dark:border-white/5 mb-4"
-			>
-				<p class="font-bold text-black/85 dark:text-white/85 mb-2">
-					压缩包里只有一个 HMOL.exe 与许可文件。
-				</p>
-				<p class="text-sm text-black/60 dark:text-white/60">
-					程序自带 .NET 8 运行时，整体解压到任意可写目录即可使用。组网组件（EasyTier /
-					n2n / TAP 驱动 / WinIPBroadcast）与 7-Zip<strong
-						>不再随包分发</strong
-					>，首次使用联机时在程序内「下载」页按需获取（GitHub / Gitee 双线路）。MO 本体与官方补丁一律从
-					<a
-						class="link text-[var(--primary)]"
-						href="https://mentalomega.com/"
-						target="_blank"
-						rel="noopener">心灵终结官网</a
-					>获取，本启动器不提供。
-				</p>
-			</div>
-			<dl class="mb-10">
-				{
-					packageContents.map((item) => (
-						<div class="flex flex-col sm:flex-row gap-x-4 gap-y-1 py-3 border-t border-black/5 dark:border-white/5">
-							<dt class="text-sm font-medium text-black/85 dark:text-white/85 sm:w-32 sm:shrink-0 break-all">
-								{item.name}
-							</dt>
-							<dd class="text-sm text-black/60 dark:text-white/60">{item.desc}</dd>
-						</div>
-					))
-				}
-			</dl>
-
-			<!-- 安装步骤 -->
-			<h2
-				class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4 relative
-					before:w-1 before:h-6 before:rounded-md before:bg-[var(--primary)]
-					before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4"
-			>
-				安装步骤
-			</h2>
-			<ol class="mb-4">
-				{
-					installSteps.map((step, index) => (
-						<li class="flex gap-3 py-3 border-t border-black/5 dark:border-white/5">
-							<span class="meta-icon shrink-0 text-sm font-bold">{index + 1}</span>
-							<div>
-								<div class="font-bold text-black/85 dark:text-white/85 mb-1">
-									{step.title}
-								</div>
-								<div
-									class="text-sm text-black/60 dark:text-white/60"
-									set:html={step.desc.replace(
-										/\*\*(.+?)\*\*/g,
-										'<strong class="text-black/80 dark:text-white/80">$1</strong>',
-									)}
-								/>
+		<h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
+			安装步骤
+		</h2>
+		<ol class="mb-10">
+			{
+				installSteps.map((step, index) => (
+					<li class="flex gap-3 py-3 border-t border-black/5 dark:border-white/5">
+						<span class="meta-icon shrink-0 text-sm font-bold">{index + 1}</span>
+						<div>
+							<div class="font-bold text-black/85 dark:text-white/85 mb-1">
+								{step.title}
 							</div>
-						</li>
-					))
-				}
-			</ol>
-			<p class="text-sm text-black/60 dark:text-white/60 mb-10">
-				第 5~6 步与站内文章
-				<a class="link text-[var(--primary)]" href={installGuideHref}>
-					《HMOL 安装与初始化指南》
-				</a>
-				以及文档里的
-				<a class="link text-[var(--primary)]" href={docsUrl("installation")}>
-					安装指南
-				</a>
-				一致，可直接对照图文阅读。
-			</p>
+							<div class="text-sm text-black/60 dark:text-white/60">{step.desc}</div>
+						</div>
+					</li>
+				))
+			}
+		</ol>
 
-			<!-- 校验与求助 -->
-			<h2
-				class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4 relative
-					before:w-1 before:h-6 before:rounded-md before:bg-[var(--primary)]
-					before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4"
-			>
-				校验与求助
-			</h2>
-			<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-10">
-				<div class="card-base !p-5 border border-black/5 dark:border-white/5">
-					<div class="font-bold text-black/85 dark:text-white/85 mb-2">
-						校验下载文件
-					</div>
-					<p class="text-sm text-black/60 dark:text-white/60 mb-3">
-						下载完成后用 PowerShell 计算 SHA-256，与 Release
-						页面公布的哈希逐位比对：
-					</p>
-					<div class="custom-md">
-						<p><code>Get-FileHash .\{hmol.zipName} -Algorithm SHA256</code></p>
-					</div>
-					<p class="text-sm text-black/45 dark:text-white/65 mt-2">
-						本站不展示哈希值本身 —— 请以 Release 页面公布的值为准，避免中间环节被改写。
-					</p>
+		<h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
+			校验与求助
+		</h2>
+		<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-10">
+			<div class="card-base !p-5 border border-black/5 dark:border-white/5">
+				<div class="font-bold text-black/85 dark:text-white/85 mb-2">
+					校验下载文件
 				</div>
-				<div class="card-base !p-5 border border-black/5 dark:border-white/5">
-					<div class="font-bold text-black/85 dark:text-white/85 mb-2">遇到问题</div>
-					<ul class="text-sm space-y-2">
-						<li>
-							<a class="link text-[var(--primary)]" href={faqHref}>本站常见问题</a>
-							<span class="text-black/50 dark:text-white/65"
-								>（安装 / 启动 / 包管理 / 联机）</span
-							>
-						</li>
-						<li>
-							<a class="link text-[var(--primary)]" href={docsHref}>文档入口</a>
-							<span class="text-black/50 dark:text-white/65"
-								>（安装 / 使用 / 联机 / 排查）</span
-							>
-						</li>
-						<li>
-							<a
-								class="link text-[var(--primary)]"
-								href={hmol.githubIssuesUrl}
-								target="_blank"
-								rel="noopener">提交 Issue</a
-							>
-							<span class="text-black/50 dark:text-white/65"
-								>（附版本号、系统版本、复现步骤与日志）</span
-							>
-						</li>
-						<li>
-							QQ 群：
-							<a
-								class="link text-[var(--primary)]"
-								href={hmol.qqGroupUrl}
-								target="_blank"
-								rel="noopener">{hmol.qqGroup}</a
-							>
-						</li>
-					</ul>
-				</div>
-			</div>
-
-			<!-- 版本说明 -->
-			<div
-				class="card-base !p-5 border border-black/5 dark:border-white/5 mb-10"
-			>
-				<p class="font-bold text-black/85 dark:text-white/85 mb-2">版本说明</p>
-				<p class="text-sm text-black/60 dark:text-white/60">
-					{hmol.versionDisplay} 是当前版本：C# / .NET 8
-					版，以自包含压缩包发行（<code>{hmol.zipName}</code>）。安装、解压与目录约定都以本页
-					和站内《安装与初始化指南》为准；更细的功能说明与排错见
-					<a class="link text-[var(--primary)]" href={docsHref}>文档</a>。
+				<p class="text-sm text-black/60 dark:text-white/60 mb-3">
+					下载完成后用 PowerShell 计算 SHA-256，与 Release 页面公布的哈希比对：
 				</p>
+				<div class="custom-md">
+					<p><code>Get-FileHash .\{hmol.zipName} -Algorithm SHA256</code></p>
+				</div>
 			</div>
+			<div class="card-base !p-5 border border-black/5 dark:border-white/5">
+				<div class="font-bold text-black/85 dark:text-white/85 mb-2">遇到问题</div>
+				<ul class="divide-y divide-black/5 dark:divide-white/5">
+					{
+						helpRows.map((row) => (
+							<li>
+								<a
+									class="group flex flex-col sm:flex-row sm:items-baseline gap-x-4 gap-y-0.5 py-2.5 -mx-2 px-2 rounded-lg hover:bg-[var(--btn-plain-bg-hover)] transition-colors"
+									href={row.href}
+									target={row.external ? "_blank" : undefined}
+									rel={row.external ? "noopener" : undefined}
+								>
+									<span class="text-sm font-medium text-black/85 dark:text-white/85 group-hover:text-[var(--primary)] transition-colors">
+										{row.title}
+									</span>
+									<span class="text-sm text-black/50 dark:text-white/65">{row.desc}</span>
+								</a>
+							</li>
+						))
+					}
+				</ul>
+			</div>
+		</div>
 
-			<!-- 界面预览 -->
-			<h2
-				class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4 relative
-					before:w-1 before:h-6 before:rounded-md before:bg-[var(--primary)]
-					before:absolute before:top-1/2 before:-translate-y-1/2 before:-left-4"
-			>
-				界面预览
-			</h2>
-			<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-				{
-					screenshots.map((shot) => (
-						<figure class="card-base !p-0 border border-black/5 dark:border-white/5">
-							<img
-								src={shot.src}
-								alt={shot.alt}
-								class="w-full h-auto"
-								loading="lazy"
-								decoding="async"
-							/>
-							<figcaption class="px-4 py-2 text-xs text-black/45 dark:text-white/65">
-								{shot.alt}
-							</figcaption>
-						</figure>
-					))
-				}
-			</div>
-			<p class="text-sm text-black/45 dark:text-white/65 mt-4">
-				截图来自仓库 docs/page-previews（程序界面实际截图）。
-			</p>
+		<h2 class="text-2xl font-bold text-black/90 dark:text-white/90 mb-4">
+			界面预览
+		</h2>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+			{
+				screenshots.map((shot) => (
+					<figure class="card-base border border-black/5 dark:border-white/5">
+						<img
+							src={shot.src}
+							alt={`HMOL ${shot.alt}界面`}
+							class="w-full h-auto"
+							loading="lazy"
+							decoding="async"
+						/>
+						<figcaption class="px-4 py-2 text-sm text-black/45 dark:text-white/65">
+							{shot.alt}
+						</figcaption>
+					</figure>
+				))
+			}
 		</div>
 	</div>
 </MainGridLayout>

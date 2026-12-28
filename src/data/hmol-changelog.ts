@@ -56,7 +56,7 @@ async function loadChangelog(): Promise<ChangelogEntry[]> {
 			slug: post.slug,
 			title: post.data.title,
 			version: pickVersion(post.data.title, post.slug),
-			dateText: formatDate(post.data.published),
+			dateText: formatDate(post.data.updated ?? post.data.published),
 			published: post.data.published,
 			updatedText: post.data.updated ? formatDate(post.data.updated) : "",
 			description: post.data.description ?? "",

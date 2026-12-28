@@ -3,7 +3,6 @@
  * 避免与文档各处口径不一致。解析失败只跳过该来源并打印警告，不会让构建失败。
  *
  * 来源（全部为仓库内真实文件）：
- * - `src/content/posts/hmol-faq.md`                站内文章：常见问题
  * - `src/content/docs/faq.md`                      文档「常见问题」章
  * - `src/content/docs/multiplayer/faq.md`          文档「联机 → 常见问题」页
  * 另附 `src/content/docs/error-codes.md` 的「提示信息」分区索引。
@@ -12,7 +11,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { docsUrl, renderDocInline, renderDocMarkdown } from "./hmol-docs";
 import { replaceHmolTokens } from "../utils/hmol-vars";
-import { url } from "../utils/url-utils";
 
 export interface FaqItem {
 	/** 纯文本问题（用于锚点/搜索） */
@@ -46,23 +44,16 @@ interface FaqSource {
 
 const SOURCES: FaqSource[] = [
 	{
-		id: "post",
-		label: "站内文章",
-		docName: "《HMOL 常见问题解答》",
-		docHref: url("/posts/hmol-faq/"),
-		file: "src/content/posts/hmol-faq.md",
-	},
-	{
 		id: "faq",
-		label: "常见问题 FAQ",
-		docName: "常见问题 FAQ",
+		label: "常见问题",
+		docName: "常见问题",
 		docHref: docsUrl("faq"),
 		file: "src/content/docs/faq.md",
 	},
 	{
 		id: "multiplayer",
-		label: "联机 · 常见问题",
-		docName: "联机 · 常见问题",
+		label: "联机",
+		docName: "联机常见问题",
 		docHref: docsUrl("multiplayer/faq"),
 		file: "src/content/docs/multiplayer/faq.md",
 	},
@@ -180,21 +171,13 @@ function loadFaqGroups(source: FaqSource): FaqGroup[] {
 	}
 }
 
-/** 全部问答分组（按来源顺序：站内文章 → 文档常见问题 → 文档联机常见问题） */
+/** 全部问答分组（按来源顺序：常见问题 → 联机） */
 export const faqGroups: FaqGroup[] = SOURCES.flatMap(loadFaqGroups);
 
-/** 分组总数与条目总数，用于页面头部统计 */
-export const faqStats = {
-	groups: faqGroups.length,
-	items: faqGroups.reduce((sum, g) => sum + g.items.length, 0),
-};
-
 export interface ErrorCodeCategory {
-	/** 分区自带的错误代码（如 `E12.01`）；当前实现绝大多数提示没有代码，这时用通用标记 */
+	/** 分区自带的错误代码（如 `E12.01`），没有代码时留空 */
 	code: string;
 	category: string;
-	/** 分区里的「代码位置」一行（没有就留空） */
-	scene: string;
 	href: string;
 }
 
@@ -213,9 +196,7 @@ function headingSlug(text: string): string {
 /**
  * 提示信息索引：取自 `src/content/docs/error-codes.md`（该页现名为「错误信息与解决」）。
  * - 分类：正文里的一级分区标题，如 `## 启动与门锁`（跳过「📑 目录」与附录；锚点按 rehype-slug 规则推算）
- * - 代码：分区内保留的错误代码（如 `E12.01`）。当前 C# 实现绝大多数提示没有错误代码，
- *   这时用「提示」这个通用标记，**不臆造代码**
- * - 来源：分区里的 `**代码位置**：src/...` 一行，便于定位这条提示由哪段逻辑发出
+ * - 代码：分区内保留的错误代码（如 `E12.01`），没有代码时留空
  * 每条只做到分区级跳转，具体提示与处理方式仍在文档页里。
  */
 function loadErrorCodeIndex(): ErrorCodeCategory[] {
@@ -226,7 +207,6 @@ function loadErrorCodeIndex(): ErrorCodeCategory[] {
 		const result: ErrorCodeCategory[] = [];
 		const seen = new Set<string>();
 
-		// 按 `## ` 分区切块，这样能取到「该分区内有没有错误代码 / 代码位置」
 		for (const block of md.split(/\r?\n(?=##\s)/)) {
 			const heading = /^##\s+(.+?)\s*$/m.exec(block);
 			if (!heading) continue;
@@ -239,13 +219,11 @@ function loadErrorCodeIndex(): ErrorCodeCategory[] {
 			if (seen.has(category)) continue;
 			seen.add(category);
 
-			const code = /`(E\d+(?:\.\d+)?)`/.exec(block)?.[1] ?? "提示";
-			const scene = /\*\*代码位置\*\*[：:]\s*`?([^`\n]+?)`?\s*$/m.exec(block)?.[1]?.trim() ?? "";
+			const code = /`(E\d+(?:\.\d+)?)`/.exec(block)?.[1] ?? "";
 
 			result.push({
 				code,
 				category,
-				scene,
 				href: docsUrl("error-codes", `#${headingSlug(category)}`),
 			});
 		}

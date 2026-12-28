@@ -37,8 +37,8 @@ export const siteConfig: SiteConfig = {
 	lang: SITE_LANG,
 
 	themeColor: {
-		hue: 35, // 主题色的默认色相，范围从 0 到 360。例如：红色：0，青色：200，蓝绿色：250，粉色：345
-		fixed: false, // 对访问者隐藏主题色选择器
+		hue: 35, // 主题色的默认色相，范围从 0 到 360
+		fixed: true, // 对访问者隐藏主题色选择器
 	},
 
 	// 个人博客模块的页面已从官网移除，仅保留数据与组件源码（改回时需一并恢复页面）
@@ -74,7 +74,7 @@ export const siteConfig: SiteConfig = {
 	},
 
 	banner: {
-		enable: true, // 是否启动Banner壁纸模式
+		enable: false, // 产品官网使用单列布局，不显示博客横幅
 
 		// 支持单张图片或图片数组，当数组长度 > 1 时自动启用轮播
 		// 3 张背景图，按数组顺序轮播（原图见 public/brand/wallpapers/）
@@ -100,9 +100,9 @@ export const siteConfig: SiteConfig = {
 		},
 
 		waves: {
-			enable: true, // 是否启用水波纹效果(这个功能比较吃性能)
-			performanceMode: true, // 性能模式：减少动画复杂度(性能提升40%)
-			mobileDisable: false, // 移动端禁用
+			enable: false, // 是否启用水波纹效果
+			performanceMode: true,
+			mobileDisable: true,
 		},
 
 		// PicFlow API支持(智能图片API)
@@ -115,20 +115,14 @@ export const siteConfig: SiteConfig = {
 		// 请自行搭建API
 
 		homeText: {
-			enable: true,
-			title: HMOL.name,
-
-			subtitle: [
-				HMOL.tagline,
-				"多实例管理 · 资源包一键安装 · 备份还原",
-				"内建联机组网 · 界面可自定义 · 扩展即 JSON",
-			],
+			enable: false,
+			title: HMOL.shortName,
+			subtitle: HMOL.tagline,
 			typewriter: {
-				enable: true, // 启用副标题打字机效果
-
-				speed: 100, // 打字速度（毫秒）
-				deleteSpeed: 50, // 删除速度（毫秒）
-				pauseTime: 2000, // 完全显示后的暂停时间（毫秒）
+				enable: false,
+				speed: 100,
+				deleteSpeed: 50,
+				pauseTime: 2000,
 			},
 		},
 
@@ -140,7 +134,7 @@ export const siteConfig: SiteConfig = {
 		},
 
 		navbar: {
-			transparentMode: "semifull", // 导航栏透明模式："semi" 半透明加圆角，"full" 完全透明，"semifull" 动态透明
+			transparentMode: "semi", // 导航栏透明模式
 		},
 	},
 	toc: {
@@ -169,7 +163,7 @@ export const siteConfig: SiteConfig = {
 	showLastModified: true, // 控制“上次编辑”卡片显示的开关
 };
 export const fullscreenWallpaperConfig: FullscreenWallpaperConfig = {
-	enable: true, // 启用全屏壁纸功能,非Banner模式下生效
+	enable: false, // 产品官网不使用全屏背景
 	// 与横幅共用同一组背景图（public/brand/wallpapers/）
 	src: {
 		desktop: [
@@ -193,7 +187,7 @@ export const fullscreenWallpaperConfig: FullscreenWallpaperConfig = {
 	blur: 1, // 背景模糊程度
 };
 
-// 导航按官网路由契约配置：首页 / 下载 / 文档 / 更新日志 / 常见问题 / 关于
+// 产品官网导航：首页 / 下载 / 文档 / 常见问题 / 更新日志 / 关于 / GitHub
 export const navBarConfig: NavBarConfig = {
 	links: [
 		LinkPreset.Home,
@@ -208,19 +202,25 @@ export const navBarConfig: NavBarConfig = {
 			icon: "material-symbols:menu-book",
 		},
 		{
-			name: "更新日志",
-			url: "/changelog/",
-			icon: "material-symbols:new-releases",
-		},
-		{
 			name: "常见问题",
 			url: "/faq/",
 			icon: "material-symbols:help",
 		},
 		{
+			name: "更新日志",
+			url: "/changelog/",
+			icon: "material-symbols:new-releases",
+		},
+		{
 			name: "关于",
 			url: "/about/",
 			icon: "material-symbols:info",
+		},
+		{
+			name: "GitHub",
+			url: HMOL.github,
+			icon: "fa6-brands:github",
+			external: true,
 		},
 	],
 };
@@ -274,7 +274,7 @@ export const commentConfig: CommentConfig = {
 
 export const announcementConfig: AnnouncementConfig = {
 	title: "HMOL",
-	content: `当前版本 ${HMOL.versionDisplay}（${HMOL.name}）。本软件以 PolyForm Noncommercial License 1.0.0 授权：免费用于非商业用途、禁止商用；请仅从官方渠道下载。`,
+	content: `当前版本 ${HMOL.versionDisplay}。免费用于非商业用途，禁止商用；请从官方渠道下载。`,
 	closable: false,
 	link: {
 		enable: true,
@@ -289,7 +289,7 @@ export const announcementConfig: AnnouncementConfig = {
 		external: false,
 	},
 	link3: {
-		enable: true,
+		enable: false,
 		text: "加入 QQ 群",
 		url: HMOL.qqGroupUrl,
 		external: true,
@@ -313,8 +313,8 @@ export const footerConfig: FooterConfig = {
  * 用于控制侧边栏组件的显示、排序、动画和响应式行为
  */
 export const sidebarLayoutConfig: SidebarLayoutConfig = {
-	// 是否启用侧边栏功能（恢复主题原版的侧栏，只保留资料卡与公告）
-	enable: true,
+	// 产品官网使用单列布局，不显示侧边栏
+	enable: false,
 
 	// 侧边栏位置：左侧或右侧
 	position: "left",
