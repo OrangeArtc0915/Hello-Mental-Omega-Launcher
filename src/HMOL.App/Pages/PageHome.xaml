@@ -25,18 +25,15 @@
 
         <!-- 节日提示胶囊：简洁模式贴在切换实例按钮旁，普通模式夹在新闻与广告中间 -->
         <Style x:Key="FestivalHintPill" TargetType="Border">
-            <Setter Property="Padding" Value="9,4" />
             <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Background" Value="{DynamicResource Surface.Card}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="{DynamicResource Radius.Pill}" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
         </Style>
 
         <Style x:Key="FestivalHintText" TargetType="TextBlock">
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
         </Style>
     </c:LauncherPage.Resources>
@@ -122,16 +119,11 @@
                                        FontSize="19"
                                        FontWeight="Bold"
                                        Foreground="{DynamicResource Text.Primary}" />
-                            <Border Margin="10,0,0,0"
-                                    Padding="8,2"
-                                    VerticalAlignment="Center"
-                                    Background="{DynamicResource Accent.Faint}"
-                                    CornerRadius="{DynamicResource Radius.Pill}">
-                                <TextBlock FontSize="10.5"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource Accent.Base}"
-                                           Text="{x:Static core:AppInfo.VersionDisplay}" />
-                            </Border>
+                            <TextBlock Margin="10,0,0,0"
+                                       VerticalAlignment="Center"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       Text="{x:Static core:AppInfo.VersionDisplay}" />
                         </StackPanel>
 
                         <TextBlock x:Name="LabBannerStatus"
@@ -708,6 +700,11 @@
                     <ColumnDefinition Width="12" />
                     <ColumnDefinition Width="1*" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
                 <!-- 时钟 -->
                 <c:SurfaceCard x:Name="CardClock"
@@ -858,6 +855,385 @@
                                                    ToolTip="{loc:T '下一首'}"
                                                    Click="OnMusicNextClick" />
                             </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </c:SurfaceCard>
+
+                <!-- 待办清单 -->
+                <c:SurfaceCard x:Name="CardTodo"
+                               Grid.Row="1"
+                               Grid.Column="0"
+                               MinHeight="150"
+                               Margin="0,10,0,0"
+                               Padding="0"
+                               HasHoverEffect="False"
+                               Visibility="Collapsed">
+                    <Grid Margin="14,12,14,12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <svg:SvgIcon Grid.Column="0"
+                                         Width="14"
+                                         Height="14"
+                                         VerticalAlignment="Center"
+                                         Icon="lucide/check"
+                                         IconBrush="{DynamicResource Accent.Base}" />
+                            <TextBlock Grid.Column="1"
+                                       Style="{StaticResource WidgetTitle}"
+                                       Text="{loc:T '待办清单'}" />
+                            <TextBlock x:Name="LabTodoCount"
+                                       Grid.Column="2"
+                                       VerticalAlignment="Center"
+                                       FontSize="10.5"
+                                       Foreground="{DynamicResource Text.Tertiary}" />
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1"
+                                      Margin="0,8,0,0"
+                                      MaxHeight="150"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock x:Name="LabTodoEmpty"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource Text.Tertiary}"
+                                           TextWrapping="Wrap"
+                                           Text="{loc:T '还没有待办事项，在下面输入后回车添加。'}" />
+                                <ItemsControl x:Name="PanTodoItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <c:RoundIconButton Grid.Column="0"
+                                                                   Width="24"
+                                                                   Height="24"
+                                                                   Icon="{Binding ToggleIcon}"
+                                                                   IconSize="12"
+                                                                   Tone="Plain"
+                                                                   Tag="{Binding}"
+                                                                   Click="OnTodoToggleClick" />
+
+                                                <TextBlock Grid.Column="1"
+                                                           Margin="6,0,4,0"
+                                                           VerticalAlignment="Center"
+                                                           FontSize="12"
+                                                           Text="{Binding Text}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Text}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Done}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource Text.Disabled}" />
+                                                                    <Setter Property="TextDecorations" Value="Strikethrough" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+
+                                                <c:RoundIconButton Grid.Column="2"
+                                                                   Width="24"
+                                                                   Height="24"
+                                                                   Icon="lucide/x"
+                                                                   IconSize="12"
+                                                                   Tone="Plain"
+                                                                   Tag="{Binding}"
+                                                                   Click="OnTodoDeleteClick" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <Grid Grid.Row="2" Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Height="30"
+                                    Padding="8,0"
+                                    Background="{DynamicResource Surface.Sunken}"
+                                    BorderBrush="{DynamicResource Border.Default}"
+                                    BorderThickness="1"
+                                    CornerRadius="{DynamicResource Radius.Button}">
+                                <TextBox x:Name="TxtTodoInput"
+                                         VerticalContentAlignment="Center"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         CaretBrush="{DynamicResource Text.Primary}"
+                                         FontSize="12"
+                                         Foreground="{DynamicResource Text.Primary}"
+                                         KeyDown="OnTodoInputKeyDown"
+                                         ToolTip="{loc:T '输入待办事项后回车添加'}" />
+                            </Border>
+                            <c:OutlineButton Grid.Column="1"
+                                             Height="30"
+                                             Margin="6,0,0,0"
+                                             Padding="10,0"
+                                             Content="{loc:T '添加'}"
+                                             FontSize="12"
+                                             Click="OnTodoAddClick" />
+                        </Grid>
+                    </Grid>
+                </c:SurfaceCard>
+
+                <!-- 倒计时 -->
+                <c:SurfaceCard x:Name="CardCountdown"
+                               Grid.Row="1"
+                               Grid.Column="2"
+                               MinHeight="150"
+                               Margin="0,10,0,0"
+                               Padding="0"
+                               HasHoverEffect="False"
+                               Visibility="Collapsed">
+                    <Grid Margin="14,12,14,12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <svg:SvgIcon Grid.Column="0"
+                                         Width="14"
+                                         Height="14"
+                                         VerticalAlignment="Center"
+                                         Icon="lucide/flag"
+                                         IconBrush="{DynamicResource Accent.Base}" />
+                            <TextBlock Grid.Column="1"
+                                       Style="{StaticResource WidgetTitle}"
+                                       Text="{loc:T '倒计时'}" />
+                        </Grid>
+
+                        <StackPanel Grid.Row="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="LabCountdownEmpty"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       TextWrapping="Wrap"
+                                       Text="{loc:T '还没有倒计时事件，去「设置 → 主页设置」里添加。'}" />
+                            <StackPanel x:Name="PanCountdownBody">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="LabCountdownDays"
+                                               VerticalAlignment="Bottom"
+                                               FontSize="30"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource Accent.Base}" />
+                                    <TextBlock x:Name="LabCountdownUnit"
+                                               Margin="4,0,0,6"
+                                               VerticalAlignment="Bottom"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource Text.Secondary}" />
+                                </StackPanel>
+                                <TextBlock x:Name="LabCountdownName"
+                                           Margin="0,2,0,0"
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="LabCountdownDate"
+                                           Margin="0,2,0,0"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource Text.Tertiary}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </c:SurfaceCard>
+
+                <!-- 系统状态 -->
+                <c:SurfaceCard x:Name="CardSystemStatus"
+                               Grid.Row="1"
+                               Grid.Column="4"
+                               MinHeight="150"
+                               Margin="0,10,0,0"
+                               Padding="0"
+                               HasHoverEffect="False"
+                               Visibility="Collapsed">
+                    <Grid Margin="14,12,14,12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <svg:SvgIcon Grid.Column="0"
+                                         Width="14"
+                                         Height="14"
+                                         VerticalAlignment="Center"
+                                         Icon="lucide/gauge"
+                                         IconBrush="{DynamicResource Accent.Base}" />
+                            <TextBlock Grid.Column="1"
+                                       Style="{StaticResource WidgetTitle}"
+                                       Text="{loc:T '系统状态'}" />
+                        </Grid>
+
+                        <StackPanel Grid.Row="1" Margin="0,8,0,0" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource Text.Secondary}"
+                                           Text="{loc:T 'CPU'}" />
+                                <TextBlock x:Name="LabSystemCpu"
+                                           Grid.Column="2"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           Text="—" />
+                            </Grid>
+                            <Border x:Name="TrackCpu"
+                                    Height="5"
+                                    Margin="0,4,0,8"
+                                    Background="{DynamicResource Surface.Sunken}"
+                                    CornerRadius="2">
+                                <Border x:Name="FillCpu"
+                                        HorizontalAlignment="Left"
+                                        Background="{DynamicResource Accent.Base}"
+                                        CornerRadius="2" />
+                            </Border>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource Text.Secondary}"
+                                           Text="{loc:T '内存'}" />
+                                <TextBlock x:Name="LabSystemMem"
+                                           Grid.Column="2"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           Text="—" />
+                            </Grid>
+                            <Border x:Name="TrackMem"
+                                    Height="5"
+                                    Margin="0,4,0,8"
+                                    Background="{DynamicResource Surface.Sunken}"
+                                    CornerRadius="2">
+                                <Border x:Name="FillMem"
+                                        HorizontalAlignment="Left"
+                                        Background="{DynamicResource Accent.Base}"
+                                        CornerRadius="2" />
+                            </Border>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource Text.Secondary}"
+                                           Text="{loc:T '游戏盘'}" />
+                                <TextBlock x:Name="LabSystemDisk"
+                                           Grid.Column="2"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           Text="—" />
+                            </Grid>
+                            <Border x:Name="TrackDisk"
+                                    Height="5"
+                                    Margin="0,4,0,4"
+                                    Background="{DynamicResource Surface.Sunken}"
+                                    CornerRadius="2">
+                                <Border x:Name="FillDisk"
+                                        HorizontalAlignment="Left"
+                                        Background="{DynamicResource Accent.Base}"
+                                        CornerRadius="2" />
+                            </Border>
+
+                            <TextBlock x:Name="LabSystemFooter"
+                                       Margin="0,4,0,0"
+                                       FontSize="10.5"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Grid>
+                </c:SurfaceCard>
+
+                <!-- 游戏数据 -->
+                <c:SurfaceCard x:Name="CardGameStats"
+                               Grid.Row="2"
+                               Grid.Column="0"
+                               MinHeight="130"
+                               Margin="0,10,0,0"
+                               Padding="0"
+                               HasHoverEffect="False"
+                               Visibility="Collapsed">
+                    <Grid Margin="14,12,14,12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <svg:SvgIcon Grid.Column="0"
+                                         Width="14"
+                                         Height="14"
+                                         VerticalAlignment="Center"
+                                         Icon="lucide/play"
+                                         IconBrush="{DynamicResource Accent.Base}" />
+                            <TextBlock Grid.Column="1"
+                                       Style="{StaticResource WidgetTitle}"
+                                       Text="{loc:T '游戏数据'}" />
+                        </Grid>
+
+                        <StackPanel Grid.Row="1" Margin="0,8,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="LabGameStatsInstance"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Text.Primary}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="LabGameStatsPlay"
+                                       Margin="0,4,0,0"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource Text.Secondary}" />
+                            <TextBlock x:Name="LabGameStatsTime"
+                                       Margin="0,2,0,0"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource Text.Secondary}" />
+                            <TextBlock x:Name="LabGameStatsLast"
+                                       Margin="0,2,0,0"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource Text.Tertiary}" />
                         </StackPanel>
                     </Grid>
                 </c:SurfaceCard>
@@ -1030,6 +1406,24 @@
                                        Foreground="{DynamicResource Text.Tertiary}"
                                        TextTrimming="CharacterEllipsis" />
                         </Grid>
+
+                        <!-- 存档快捷入口 -->
+                        <StackPanel Grid.Row="5"
+                                    Margin="0,6,0,6"
+                                    VerticalAlignment="Bottom"
+                                    Orientation="Horizontal">
+                            <c:OutlineButton Padding="10,4"
+                                             Content="{loc:T '存档目录'}"
+                                             FontSize="11.5"
+                                             Tone="Plain"
+                                             Click="OnOpenSaveFolderClick" />
+                            <c:OutlineButton Margin="6,0,0,0"
+                                             Padding="10,4"
+                                             Content="{loc:T '备份存档'}"
+                                             FontSize="11.5"
+                                             Tone="Plain"
+                                             Click="OnBackupSaveClick" />
+                        </StackPanel>
 
                         <c:OutlineButton x:Name="BtnLaunch"
                                          Grid.Row="6"
@@ -1339,14 +1733,45 @@
                     Style="{StaticResource FestivalHintPill}"
                     IsHitTestVisible="False"
                     Visibility="Collapsed">
-                <StackPanel Orientation="Horizontal">
-                    <Ellipse Width="7"
-                             Height="7"
-                             Margin="0,0,6,0"
-                             VerticalAlignment="Center"
-                             Fill="{DynamicResource Accent.Bright}" />
-                    <TextBlock x:Name="LabFestivalHintNormal" Style="{StaticResource FestivalHintText}" />
-                </StackPanel>
+                <Grid>
+                    <Border CornerRadius="{DynamicResource Radius.Pill}"
+                            Background="{DynamicResource Surface.Card}"
+                            BorderBrush="{DynamicResource Border.Default}"
+                            BorderThickness="1">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="12"
+                                              Direction="270"
+                                              Opacity="0.16"
+                                              ShadowDepth="1.5"
+                                              Color="{DynamicResource Shadow.Tint}" />
+                        </Border.Effect>
+                    </Border>
+                    <Border Margin="1"
+                            CornerRadius="{DynamicResource Radius.Pill}"
+                            Background="{DynamicResource Accent.Faint}"
+                            Opacity="0.38"
+                            IsHitTestVisible="False" />
+                    <StackPanel Margin="10,4" Orientation="Horizontal">
+                        <Grid Width="13"
+                              Height="13"
+                              Margin="0,0,7,0"
+                              VerticalAlignment="Center">
+                            <Ellipse Fill="{DynamicResource Accent.Bright}" Opacity="0.16" />
+                            <Ellipse Width="9"
+                                     Height="9"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center"
+                                     Fill="{DynamicResource Accent.Bright}"
+                                     Opacity="0.28" />
+                            <Ellipse Width="5.5"
+                                     Height="5.5"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center"
+                                     Fill="{DynamicResource Accent.Bright}" />
+                        </Grid>
+                        <TextBlock x:Name="LabFestivalHintNormal" Style="{StaticResource FestivalHintText}" />
+                    </StackPanel>
+                </Grid>
             </Border>
 
             <!--
@@ -1449,14 +1874,45 @@
                                 Style="{StaticResource FestivalHintPill}"
                                 IsHitTestVisible="False"
                                 Visibility="Collapsed">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7"
-                                         Height="7"
-                                         Margin="0,0,6,0"
-                                         VerticalAlignment="Center"
-                                         Fill="{DynamicResource Accent.Bright}" />
-                                <TextBlock x:Name="LabFestivalHintSimple" Style="{StaticResource FestivalHintText}" />
-                            </StackPanel>
+                            <Grid>
+                                <Border CornerRadius="{DynamicResource Radius.Pill}"
+                                        Background="{DynamicResource Surface.Card}"
+                                        BorderBrush="{DynamicResource Border.Default}"
+                                        BorderThickness="1">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="12"
+                                                          Direction="270"
+                                                          Opacity="0.16"
+                                                          ShadowDepth="1.5"
+                                                          Color="{DynamicResource Shadow.Tint}" />
+                                    </Border.Effect>
+                                </Border>
+                                <Border Margin="1"
+                                        CornerRadius="{DynamicResource Radius.Pill}"
+                                        Background="{DynamicResource Accent.Faint}"
+                                        Opacity="0.38"
+                                        IsHitTestVisible="False" />
+                                <StackPanel Margin="10,4" Orientation="Horizontal">
+                                    <Grid Width="13"
+                                          Height="13"
+                                          Margin="0,0,7,0"
+                                          VerticalAlignment="Center">
+                                        <Ellipse Fill="{DynamicResource Accent.Bright}" Opacity="0.16" />
+                                        <Ellipse Width="9"
+                                                 Height="9"
+                                                 HorizontalAlignment="Center"
+                                                 VerticalAlignment="Center"
+                                                 Fill="{DynamicResource Accent.Bright}"
+                                                 Opacity="0.28" />
+                                        <Ellipse Width="5.5"
+                                                 Height="5.5"
+                                                 HorizontalAlignment="Center"
+                                                 VerticalAlignment="Center"
+                                                 Fill="{DynamicResource Accent.Bright}" />
+                                    </Grid>
+                                    <TextBlock x:Name="LabFestivalHintSimple" Style="{StaticResource FestivalHintText}" />
+                                </StackPanel>
+                            </Grid>
                         </Border>
 
                         <!-- 实例切换菜单：向上弹出，点一项即设为当前实例 -->

@@ -5,9 +5,11 @@ public static class NavPages
 {
     public const int Home = 0;
 
+    /// <summary>游戏实例快捷入口：直达实例列表。</summary>
     public const int Instances = 1;
 
-    public const int Packages = 2;
+    /// <summary>实例管理分组页：子侧栏包含实例列表、包管理、存档管理、备份管理、工具与清理。</summary>
+    public const int InstanceManager = 2;
 
     public const int Multiplayer = 3;
 

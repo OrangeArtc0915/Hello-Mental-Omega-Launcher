@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using HMOL.Core.Logging;
 using HMOL.Core.Localization;
@@ -39,6 +40,12 @@ public static class DirectoryCopier
 {
     /// <summary>读写缓冲。4MB 能把顺序写的系统调用次数压下来，大文件复制更快。</summary>
     private const int BufferSize = 4 * 1024 * 1024;
+
+    /// <summary>小文件直接走系统 File.Copy：避免逐文件分配大缓冲与大量流对象，减少 GC 卡顿。</summary>
+    private const long FastCopyThreshold = 8L * 1024 * 1024;
+
+    /// <summary>FileStream 内部缓冲。外部已经有 4MB 托管缓冲，这里不必再开大块缓冲。</summary>
+    private const int StreamBufferSize = 64 * 1024;
 
     /// <summary>进度回调的最小步进（0.5%），太密只会拖慢 UI 线程。</summary>
     private const double ProgressStep = 0.005;
@@ -142,6 +149,14 @@ public static class DirectoryCopier
                             doneBytes += pair.Size;
                             Report(force: false);
                         }
+                        else if (pair.Size <= FastCopyThreshold)
+                        {
+                            // 小文件直接交给系统复制：不经过托管缓冲，几千个小文件也不会反复分配 4MB 数组
+                            if (File.Exists(pair.Target)) File.Delete(pair.Target);
+                            File.Copy(pair.Source, pair.Target, overwrite: false);
+                            doneBytes += pair.Size;
+                            Report(force: false);
+                        }
                         else
                         {
                             CopyFile(pair.Source, pair.Target, chunk =>
@@ -197,20 +212,27 @@ public static class DirectoryCopier
     public static void CopyFile(string sourceFile, string targetFile, Action<int>? onChunk = null,
         CancellationToken token = default)
     {
-        using var input = new FileStream(sourceFile, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize,
+        using var input = new FileStream(sourceFile, FileMode.Open, FileAccess.Read, FileShare.Read, StreamBufferSize,
             FileOptions.SequentialScan);
-        using var output = new FileStream(targetFile, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize,
+        using var output = new FileStream(targetFile, FileMode.Create, FileAccess.Write, FileShare.None, StreamBufferSize,
             FileOptions.SequentialScan);
 
-        var buffer = new byte[BufferSize];
-        int read;
-
-        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        try
         {
-            token.ThrowIfCancellationRequested();
+            int read;
 
-            output.Write(buffer, 0, read);
-            onChunk?.Invoke(read);
+            while ((read = input.Read(buffer, 0, BufferSize)) > 0)
+            {
+                token.ThrowIfCancellationRequested();
+
+                output.Write(buffer, 0, read);
+                onChunk?.Invoke(read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

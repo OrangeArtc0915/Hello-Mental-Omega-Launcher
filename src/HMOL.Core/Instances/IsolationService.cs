@@ -115,32 +115,37 @@ public static class IsolationService
             var copied = 0;
             var failed = 0;
 
-            foreach (var source in Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories))
-            {
-                var relative = Path.GetRelativePath(baseDir, source);
-                var destination = Path.Combine(temp, relative);
+            // 文件之间互不依赖：并行建立硬链接/复制，把几千个文件的元数据操作时间压下来
+            var sources = Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories).ToList();
 
-                var directory = Path.GetDirectoryName(destination);
-                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            Parallel.ForEach(sources,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8) },
+                source =>
+                {
+                    var relative = Path.GetRelativePath(baseDir, source);
+                    var destination = Path.Combine(temp, relative);
 
-                try
-                {
-                    if (ShouldHardLink(relative) && CreateHardLinkW(destination, source, IntPtr.Zero))
+                    try
                     {
-                        hardlinked++;
+                        var directory = Path.GetDirectoryName(destination);
+                        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+                        if (ShouldHardLink(relative) && CreateHardLinkW(destination, source, IntPtr.Zero))
+                        {
+                            Interlocked.Increment(ref hardlinked);
+                        }
+                        else
+                        {
+                            File.Copy(source, destination, overwrite: false);
+                            Interlocked.Increment(ref copied);
+                        }
                     }
-                    else
+                    catch (Exception ex)
                     {
-                        File.Copy(source, destination, overwrite: false);
-                        copied++;
+                        Interlocked.Increment(ref failed);
+                        Log.Warn(Loc.F("隔离目录复制文件失败：{0}（{1}）", relative, ex.Message));
                     }
-                }
-                catch (Exception ex)
-                {
-                    failed++;
-                    Log.Warn(Loc.F("隔离目录复制文件失败：{0}（{1}）", relative, ex.Message));
-                }
-            }
+                });
 
             Directory.Move(temp, profileDir);
             watch.Stop();
@@ -170,6 +175,91 @@ public static class IsolationService
             Log.Error(Loc.F("创建隔离目录失败：{0}", profileDir), ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// 隔离目录体检修复：把隔离目录里相对本体缺失的只读文件补齐（只补不删，原始游戏目录保持只读）。
+    /// 存档 / 配置 / 地图等可变目录不参与比对，避免把用户在隔离目录里删掉的东西又还原回来；
+    /// 隔离目录整个不存在时退回 <see cref="EnsureProfile"/> 重新创建。
+    /// </summary>
+    public static (bool Ok, int Synced, int Failed, string Message) SyncMissingFiles(GameInstance instance)
+    {
+        if (instance is null || !instance.IsolationEnabled)
+            return (false, 0, 0, Loc.T("只有开启版本隔离的实例才能补齐隔离目录。"));
+
+        var baseDir = GameLocator.NormalizePath(instance.GameDir);
+        if (!Directory.Exists(baseDir))
+            return (false, 0, 0, Loc.F("游戏本体目录不存在：{0}", instance.GameDir));
+
+        var profileDir = string.IsNullOrWhiteSpace(instance.IsolatedGameDir)
+            ? string.Empty
+            : GameLocator.NormalizePath(instance.IsolatedGameDir);
+
+        if (profileDir.Length == 0 || !Directory.Exists(profileDir))
+        {
+            if (!EnsureProfile(instance, out var error))
+                return (false, 0, 0, Loc.F("创建隔离目录失败：{0}", error));
+
+            return (true, 0, 0, Loc.T("已重新创建隔离目录，并同步了本体文件。"));
+        }
+
+        var synced = 0;
+        var failed = 0;
+
+        try
+        {
+            foreach (var source in Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(baseDir, source);
+                if (IsMutablePath(relative)) continue;
+
+                var destination = Path.Combine(profileDir, relative);
+                if (File.Exists(destination)) continue;
+
+                try
+                {
+                    var directory = Path.GetDirectoryName(destination);
+                    if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+                    if (ShouldHardLink(relative) && CreateHardLinkW(destination, source, IntPtr.Zero))
+                    {
+                        synced++;
+                    }
+                    else
+                    {
+                        File.Copy(source, destination, overwrite: false);
+                        synced++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    Log.Warn(Loc.F("补齐隔离目录文件失败：{0}（{1}）", relative, ex.Message));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(Loc.F("补齐隔离目录失败：{0}", profileDir), ex);
+            return (false, synced, failed, Loc.F("扫描游戏本体目录失败：{0}", ex.Message));
+        }
+
+        if (synced == 0 && failed == 0)
+            return (true, 0, 0, Loc.T("隔离目录文件完整，无需补齐。"));
+
+        Log.Info(Loc.F("隔离目录补齐完成：补入 {0} 个文件，失败 {1} 个 → {2}", synced, failed, profileDir));
+        return failed == 0
+            ? (true, synced, failed, Loc.F("已补齐隔离目录缺失的 {0} 个文件。", synced))
+            : (true, synced, failed, Loc.F("已补齐 {0} 个文件，另有 {1} 个失败（可能被占用或无权访问）。", synced, failed));
+    }
+
+    /// <summary>相对路径是否落在可变的顶级目录里（这些目录不参与「缺失补齐」比对）。</summary>
+    private static bool IsMutablePath(string relativePath)
+    {
+        var normalized = relativePath.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+        var separator = normalized.IndexOf(Path.DirectorySeparatorChar);
+        var top = separator >= 0 ? normalized[..separator] : string.Empty;
+        return MutableTopDirectories.Contains(top);
     }
 
     /// <summary>删除实例时顺带清理它的隔离目录；只清理 HMOL 自己建在隔离根下的目录。</summary>

@@ -96,8 +96,87 @@
             <!-- 页头：与其余页面同一形态（本页没有页级操作按钮） -->
             <c:PageHeader x:Name="HeaderSettings"
                           Title="{loc:T '设置'}"
-                          Subtitle="{loc:T '外观、背景与音乐；改动立即生效并自动保存'}"
                           Icon="lucide/settings" />
+
+            <!-- 页内提示：替代弹窗，操作结果就地显示 -->
+            <Border x:Name="BarNotice"
+                    Margin="0,10,0,0"
+                    Padding="12,9"
+                    Background="{DynamicResource Accent.Faint}"
+                    CornerRadius="{DynamicResource Radius.Item}"
+                    Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="LabNotice"
+                               Grid.Column="0"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Primary}"
+                               TextWrapping="Wrap" />
+                    <c:RoundIconButton Grid.Column="1"
+                                       VerticalAlignment="Center"
+                                       Icon="lucide/x"
+                                       IconSize="13"
+                                       Tone="Plain"
+                                       Click="OnDismissNoticeClick" />
+                </Grid>
+            </Border>
+
+            <!-- 设置搜索：输入关键词直接定位到对应分类 -->
+            <Grid Margin="0,12,0,0">
+                <Border Height="36"
+                        Padding="10,0"
+                        Background="{DynamicResource Surface.Sunken}"
+                        BorderBrush="{DynamicResource Border.Default}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.Button}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <svg:SvgIcon Grid.Column="0"
+                                     Width="15"
+                                     Height="15"
+                                     VerticalAlignment="Center"
+                                     Icon="lucide/search"
+                                     IconBrush="{DynamicResource Text.Tertiary}" />
+                        <TextBox x:Name="TxtSettingsSearch"
+                                 Grid.Column="1"
+                                 Margin="8,0,0,0"
+                                 VerticalContentAlignment="Center"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 CaretBrush="{DynamicResource Text.Primary}"
+                                 Foreground="{DynamicResource Text.Primary}"
+                                 TextChanged="OnSettingsSearchChanged"
+                                 ToolTip="{loc:T '输入关键词搜索设置项，例如：透明、快捷键、日志级别'}" />
+                    </Grid>
+                </Border>
+                <ItemsControl x:Name="PanSettingsSearchResults"
+                              Margin="0,42,0,0"
+                              HorizontalAlignment="Left"
+                              Visibility="Collapsed">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <c:OutlineButton Margin="0,0,8,6"
+                                             Padding="12,5"
+                                             Content="{Binding Display}"
+                                             FontSize="12"
+                                             Tag="{Binding}"
+                                             Click="OnSettingsSearchResultClick" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Grid>
 
             <!--
                 以下都是设置分类卡片：全部叠在同一个 Grid 格子里，同一时刻只显示选中的那一张
@@ -105,43 +184,12 @@
                 折叠的卡片不参与布局，所以各卡片上留的 14px 间距只对当前显示的那张生效。
             -->
             <Grid>
-            <!-- 设置主页：停在「分组列表」这一层时显示，别让内容区空着 -->
+            <!-- 停在「分组列表」时显示：只留一句提示，其余交给左侧分类和搜索 -->
             <c:SurfaceCard x:Name="CardSettingsHome" Margin="0,14,0,0" Title="{loc:T '设置'}" UseShadow="False" HasHoverEffect="False">
-                <StackPanel>
-                    <TextBlock FontSize="12"
-                               Foreground="{DynamicResource Text.Secondary}"
-                               TextWrapping="Wrap"
-                               Text="{loc:T '左边先选一个大类（个性化 / 更新与下载 / 联机 / 其他 / 语言 / 高级），点进去再看该类下的具体设置项。'}" />
-                    <TextBlock Margin="0,6,0,0"
-                               FontSize="11.5"
-                               Foreground="{DynamicResource Text.Tertiary}"
-                               TextWrapping="Wrap"
-                               Text="{loc:T '改动会立即生效并自动保存，不需要点「应用」；配置文件在 Data\Settings.json。'}" />
-
-                    <TextBlock Margin="0,16,0,0"
-                               FontSize="12"
-                               Foreground="{DynamicResource Text.Secondary}"
-                               Text="{loc:T '小贴士'}" />
-                    <TextBlock Margin="0,6,0,0"
-                               FontSize="11.5"
-                               Foreground="{DynamicResource Text.Tertiary}"
-                               TextWrapping="Wrap"
-                               Text="{loc:T '· 换主题色 / 字体 / 圆角 / 动效：个性化 →「外观」&#10;· 换主页壁纸、轮播、每页不同背景：个性化 →「主页背景」&#10;· 把主页摆成自己喜欢的样子：个性化 →「界面布局」→ 布局编辑器&#10;· 拼音昵称、游戏 HUD、樱花 Frp 面板：联机设置&#10;· 更新线路、下载加速、下载目录：更新和下载设置'}" />
-
-                    <TextBlock Margin="0,16,0,0"
-                               FontSize="12"
-                               Foreground="{DynamicResource Text.Secondary}"
-                               Text="{loc:T '常用入口'}" />
-                    <WrapPanel Margin="0,8,0,0">
-                        <c:OutlineButton Content="{loc:T '外观与主题'}" Tag="0" Click="OnSettingsHomeJumpClick" />
-                        <c:OutlineButton Content="{loc:T '主页设置'}" Margin="8,0,0,0" Tag="1" Click="OnSettingsHomeJumpClick" />
-                        <c:OutlineButton Content="{loc:T '主页背景'}" Margin="8,0,0,0" Tag="2" Click="OnSettingsHomeJumpClick" />
-                        <c:OutlineButton Content="{loc:T '界面布局'}" Margin="8,0,0,0" Tag="4" Click="OnSettingsHomeJumpClick" />
-                        <c:OutlineButton Content="{loc:T '联机设置'}" Margin="8,0,0,0" Tag="9" Click="OnSettingsHomeJumpClick" />
-                        <c:OutlineButton Content="{loc:T '程序更新'}" Margin="8,0,0,0" Tag="8" Click="OnSettingsHomeJumpClick" />
-                        <c:OutlineButton Content="{loc:T '语言'}" Margin="8,0,0,0" Tag="14" Click="OnSettingsHomeJumpClick" />
-                    </WrapPanel>
-                </StackPanel>
+                <TextBlock FontSize="12"
+                           Foreground="{DynamicResource Text.Secondary}"
+                           TextWrapping="Wrap"
+                           Text="{loc:T '从左侧选择分类，或直接搜索。'}" />
             </c:SurfaceCard>
 
             <!-- 外观 -->
@@ -166,6 +214,159 @@
                                          Content="{loc:T '跟随系统'}"
                                          Click="OnThemeModeClick" />
                     </StackPanel>
+
+                    <!-- 快捷主题：一键组合明暗模式、强调色与圆角，省得逐个调 -->
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '快捷主题'}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <c:OutlineButton Tag="classic-dark"
+                                         Margin="0,0,8,6"
+                                         Padding="12,5"
+                                         Content="{loc:T '经典深蓝'}"
+                                         FontSize="12.5"
+                                         Click="OnThemePresetClick" />
+                        <c:OutlineButton Tag="fresh-light"
+                                         Margin="0,0,8,6"
+                                         Padding="12,5"
+                                         Content="{loc:T '清新浅蓝'}"
+                                         FontSize="12.5"
+                                         Click="OnThemePresetClick" />
+                        <c:OutlineButton Tag="sakura-light"
+                                         Margin="0,0,8,6"
+                                         Padding="12,5"
+                                         Content="{loc:T '樱花浅色'}"
+                                         FontSize="12.5"
+                                         Click="OnThemePresetClick" />
+                        <c:OutlineButton Tag="geek-dark"
+                                         Margin="0,0,8,6"
+                                         Padding="12,5"
+                                         Content="{loc:T '极客暗夜'}"
+                                         FontSize="12.5"
+                                         Click="OnThemePresetClick" />
+                        <c:OutlineButton Tag="amber-light"
+                                         Margin="0,0,8,6"
+                                         Padding="12,5"
+                                         Content="{loc:T '暖阳琥珀'}"
+                                         FontSize="12.5"
+                                         Click="OnThemePresetClick" />
+                        <c:OutlineButton Tag="wine-dark"
+                                         Margin="0,0,8,6"
+                                         Padding="12,5"
+                                         Content="{loc:T '酒红暗夜'}"
+                                         FontSize="12.5"
+                                         Click="OnThemePresetClick" />
+                    </WrapPanel>
+
+                    <!-- 外观方案：一键保存 / 套用整套外观，支持导入导出 -->
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '外观方案'}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <ComboBox x:Name="CmbAppearanceScheme"
+                                  Width="200"
+                                  Height="30"
+                                  VerticalContentAlignment="Center"
+                                  DisplayMemberPath="Display"
+                                  Foreground="{DynamicResource Text.Primary}" />
+                        <c:OutlineButton Margin="8,0,0,0"
+                                         Padding="12,5"
+                                         Content="{loc:T '套用方案'}"
+                                         FontSize="12"
+                                         Tone="Solid"
+                                         Click="OnApplyAppearanceSchemeClick" />
+                        <c:OutlineButton Margin="6,0,0,0"
+                                         Padding="12,5"
+                                         Content="{loc:T '保存当前…'}"
+                                         FontSize="12"
+                                         Click="OnSaveAppearanceSchemeClick" />
+                        <c:OutlineButton Margin="6,0,0,0"
+                                         Padding="12,5"
+                                         Content="{loc:T '导出'}"
+                                         FontSize="12"
+                                         Tone="Plain"
+                                         Click="OnExportAppearanceSchemeClick" />
+                        <c:OutlineButton Margin="6,0,0,0"
+                                         Padding="12,5"
+                                         Content="{loc:T '导入'}"
+                                         FontSize="12"
+                                         Tone="Plain"
+                                         Click="OnImportAppearanceSchemeClick" />
+                        <c:OutlineButton Margin="6,0,0,0"
+                                         Padding="12,5"
+                                         Content="{loc:T '删除'}"
+                                         FontSize="12"
+                                         Tone="Danger"
+                                         Click="OnDeleteAppearanceSchemeClick" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '外观方案会记住明暗模式、强调色、界面字体、圆角、透明度、缩放与动效设置；内置方案不可删除，自定义方案可导出分享。'}" />
+
+                    <!-- 按时间自动切换明暗 -->
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '按时间自动切换明暗'}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <c:OutlineButton x:Name="BtnAutoThemeSchedule"
+                                         Padding="12,5"
+                                         FontSize="12.5"
+                                         Click="OnAutoThemeScheduleClick" />
+                        <TextBlock Margin="12,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Secondary}"
+                                   Text="{loc:T '白天开始'}" />
+                        <Border Height="30"
+                                Margin="6,0,0,0"
+                                Padding="8,0"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Default}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Button}">
+                            <TextBox x:Name="TxtAutoThemeDayStart"
+                                     Width="52"
+                                     VerticalContentAlignment="Center"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     CaretBrush="{DynamicResource Text.Primary}"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     ToolTip="{loc:T '格式 HH:mm，例如 07:00'}"
+                                     LostFocus="OnAutoThemeTimeLostFocus" />
+                        </Border>
+                        <TextBlock Margin="10,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Secondary}"
+                                   Text="{loc:T '夜间开始'}" />
+                        <Border Height="30"
+                                Margin="6,0,0,0"
+                                Padding="8,0"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Default}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Button}">
+                            <TextBox x:Name="TxtAutoThemeNightStart"
+                                     Width="52"
+                                     VerticalContentAlignment="Center"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     CaretBrush="{DynamicResource Text.Primary}"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     ToolTip="{loc:T '格式 HH:mm，例如 19:00'}"
+                                     LostFocus="OnAutoThemeTimeLostFocus" />
+                        </Border>
+                    </WrapPanel>
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '开启后会在白天时段使用浅色主题、夜间时段使用深色主题（每 30 秒检查一次）；关闭后恢复上面手动选择的明暗模式。'}" />
 
                     <TextBlock Margin="0,16,0,0"
                                FontSize="12"
@@ -535,7 +736,7 @@
                                FontSize="11.5"
                                Foreground="{DynamicResource Text.Tertiary}"
                                TextWrapping="Wrap"
-                               Text="{loc:T '窗口透明度越低整个窗口越透（含文字，最低 50%）；卡片透明度只让卡片、侧栏与标题栏等承载面变透，文字图标保持清晰（最低 30%）；缩放会等比放大 / 缩小整个界面。均立即生效并自动保存。'}" />
+                               Text="{loc:T '透明度越低越透；缩放会等比缩放整个界面。修改立即生效。'}" />
                 </StackPanel>
             </c:SurfaceCard>
 
@@ -573,13 +774,331 @@
                 </StackPanel>
             </c:SurfaceCard>
 
-            <!-- 高级：功能预留，当前只显示一行「敬请期待」 -->
+            <!-- 高级：维护、自动备份、通知、快捷键与启动器维护 -->
             <c:SurfaceCard x:Name="CardAdvanced" Margin="0,14,0,0" Title="{loc:T '高级'}">
-                <TextBlock x:Name="LabAdvancedPending"
-                           FontSize="11.5"
-                           Foreground="{DynamicResource Text.Tertiary}"
-                           TextWrapping="Wrap"
-                           Text="{loc:T '敬请期待'}" />
+                <StackPanel>
+                    <TextBlock FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '这里放不常用但实用的维护选项。改动会立即保存；清理操作只影响启动器自己的临时文件、旧日志与无用缓存，不会动游戏文件。'}" />
+
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '自动行为'}" />
+
+                    <CheckBox x:Name="ChkAutoBackupSaves"
+                              Margin="0,10,0,0"
+                              Content="{loc:T '启动游戏前自动备份当前实例的存档与对局记录'}"
+                              Checked="OnAdvancedCheckChanged"
+                              Unchecked="OnAdvancedCheckChanged" />
+
+                    <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Secondary}"
+                                   Text="{loc:T '存档备份保留份数（1-50）'}" />
+                        <Border Height="30"
+                                Margin="10,0,0,0"
+                                Padding="8,0"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Default}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Button}">
+                            <TextBox x:Name="TxtSaveBackupKeep"
+                                     Width="52"
+                                     VerticalContentAlignment="Center"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     CaretBrush="{DynamicResource Text.Primary}"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     LostFocus="OnAdvancedNumberLostFocus" />
+                        </Border>
+                    </StackPanel>
+
+                    <CheckBox x:Name="ChkNotifyGameExit"
+                              Margin="0,10,0,0"
+                              Content="{loc:T '游戏退出时在系统托盘弹出提示'}"
+                              Checked="OnAdvancedCheckChanged"
+                              Unchecked="OnAdvancedCheckChanged" />
+
+                    <CheckBox x:Name="ChkGlobalHotkeys"
+                              Margin="0,10,0,0"
+                              Content="{loc:T '启用全局快捷键'}"
+                              Checked="OnAdvancedCheckChanged"
+                              Unchecked="OnAdvancedCheckChanged" />
+
+                    <WrapPanel Margin="0,8,0,0">
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Secondary}"
+                                   Text="{loc:T '显示主窗口'}" />
+                        <TextBlock x:Name="LabHotkeyShow"
+                                   MinWidth="96"
+                                   Margin="8,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Text.Primary}" />
+                        <c:OutlineButton Margin="6,0,0,0"
+                                         Padding="10,4"
+                                         Content="{loc:T '设置…'}"
+                                         FontSize="12"
+                                         Click="OnHotkeyShowClick" />
+                        <TextBlock Margin="16,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Secondary}"
+                                   Text="{loc:T '启动 / 停止游戏'}" />
+                        <TextBlock x:Name="LabHotkeyGame"
+                                   MinWidth="96"
+                                   Margin="8,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Text.Primary}" />
+                        <c:OutlineButton Margin="6,0,0,0"
+                                         Padding="10,4"
+                                         Content="{loc:T '设置…'}"
+                                         FontSize="12"
+                                         Click="OnHotkeyGameClick" />
+                    </WrapPanel>
+
+                    <Border Height="1"
+                            Margin="0,16,0,14"
+                            Background="{DynamicResource Border.Default}" />
+
+                    <TextBlock FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '联机安全'}" />
+                    <CheckBox x:Name="ChkMultiplayerAntiCheat"
+                              Margin="0,10,0,0"
+                              Content="{loc:T '联机反作弊校验（环境 / 文件 / 地图，默认关闭）'}"
+                              Checked="OnAntiCheatCheckChanged"
+                              Unchecked="OnAntiCheatCheckChanged" />
+                    <TextBlock x:Name="LabMultiplayerAntiCheat"
+                               Margin="0,8,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap" />
+
+                    <Border Height="1"
+                            Margin="0,16,0,14"
+                            Background="{DynamicResource Border.Default}" />
+
+                    <TextBlock FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '日志与清理'}" />
+
+                    <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Secondary}"
+                                   Text="{loc:T '日志保留天数（0 表示不自动清理）'}" />
+                        <Border Height="30"
+                                Margin="10,0,0,0"
+                                Padding="8,0"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Default}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Button}">
+                            <TextBox x:Name="TxtLogRetentionDays"
+                                     Width="52"
+                                     VerticalContentAlignment="Center"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     CaretBrush="{DynamicResource Text.Primary}"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     LostFocus="OnAdvancedNumberLostFocus" />
+                        </Border>
+                        <c:OutlineButton Margin="10,0,0,0"
+                                         Padding="12,4"
+                                         Content="{loc:T '清理旧日志'}"
+                                         FontSize="12"
+                                         Click="OnCleanLogsClick" />
+                    </StackPanel>
+
+                    <WrapPanel Margin="0,10,0,0">
+                        <c:OutlineButton Margin="0,0,8,8"
+                                         Padding="12,4"
+                                         Content="{loc:T '清理临时文件与缓存'}"
+                                         FontSize="12"
+                                         Click="OnCleanTempClick" />
+                        <c:OutlineButton Margin="0,0,8,8"
+                                         Padding="12,4"
+                                         Content="{loc:T '清理无用对象库'}"
+                                         FontSize="12"
+                                         Click="OnCleanObjectsClick" />
+                        <c:OutlineButton Margin="0,0,8,8"
+                                         Padding="12,4"
+                                         Content="{loc:T '清理旧更新残留'}"
+                                         FontSize="12"
+                                         Click="OnCleanStaleUpdateClick" />
+                    </WrapPanel>
+
+                    <Border Height="1"
+                            Margin="0,8,0,14"
+                            Background="{DynamicResource Border.Default}" />
+
+                    <TextBlock FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '启动器维护'}" />
+
+                    <WrapPanel Margin="0,10,0,0">
+                        <c:OutlineButton Margin="0,0,8,8"
+                                         Padding="12,4"
+                                         Content="{loc:T '导出诊断包'}"
+                                         FontSize="12"
+                                         Click="OnAdvancedExportDiagnosticClick" />
+                        <c:OutlineButton x:Name="BtnRollbackLauncher"
+                                         Margin="0,0,8,8"
+                                         Padding="12,4"
+                                         Content="{loc:T '回滚到上一版本'}"
+                                         FontSize="12"
+                                         Tone="Plain"
+                                         Click="OnRollbackLauncherClick" />
+                    </WrapPanel>
+
+                    <TextBlock x:Name="LabAdvancedInfo"
+                               Margin="0,4,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </c:SurfaceCard>
+
+            <!-- 性能 -->
+            <c:SurfaceCard x:Name="CardPerformance" Margin="0,14,0,0" Title="{loc:T '性能'}">
+                <StackPanel>
+                    <TextBlock FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '这里的选项用来降低界面与后台的资源占用：性能模式一键关闭动效与重特效，帧率上限减少渲染次数，离屏页面回收降低内存占用。改动立即生效并自动保存。'}" />
+
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '性能模式'}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <c:OutlineButton x:Name="BtnPerformanceMode" Click="OnPerformanceModeClick" />
+                        <c:OutlineButton x:Name="BtnBackgroundHomeOnly"
+                                         Margin="8,0,0,0"
+                                         Click="OnBackgroundHomeOnlyClick" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '性能模式开启后会关闭界面动效与重特效（含背景模糊与鼠标视差），并让背景视频 / 动图 / 轮播只在主页运行时播放；「背景仅主页播放」也可以单独开启。'}" />
+
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '动画帧率上限'}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <c:OutlineButton x:Name="BtnFpsUnlimited"
+                                         Tag="0"
+                                         Content="{loc:T '不限'}"
+                                         Click="OnFpsLimitClick" />
+                        <c:OutlineButton x:Name="BtnFps30"
+                                         Margin="8,0,0,0"
+                                         Tag="30"
+                                         Content="30 fps"
+                                         Click="OnFpsLimitClick" />
+                        <c:OutlineButton x:Name="BtnFps60"
+                                         Margin="8,0,0,0"
+                                         Tag="60"
+                                         Content="60 fps"
+                                         Click="OnFpsLimitClick" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '限制界面动画每秒渲染的帧数，动画总时长不变；低配机器或集显建议选 30 fps。'}" />
+
+                    <Border Height="1"
+                            Margin="0,16,0,14"
+                            Background="{DynamicResource Border.Default}" />
+
+                    <TextBlock FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '内存与后台'}" />
+                    <WrapPanel Margin="0,10,0,0">
+                        <c:OutlineButton x:Name="BtnRecyclePages" Click="OnRecyclePagesClick" />
+                    </WrapPanel>
+                    <WrapPanel Margin="0,8,0,0">
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Secondary}"
+                                   Text="{loc:T '离屏页面保留数量'}" />
+                        <c:OutlineButton x:Name="BtnPageCache0"
+                                         Margin="8,0,0,0"
+                                         Tag="0"
+                                         Click="OnPageCacheLimitClick" />
+                        <c:OutlineButton x:Name="BtnPageCache1"
+                                         Margin="6,0,0,0"
+                                         Tag="1"
+                                         Click="OnPageCacheLimitClick" />
+                        <c:OutlineButton x:Name="BtnPageCache2"
+                                         Margin="6,0,0,0"
+                                         Tag="2"
+                                         Click="OnPageCacheLimitClick" />
+                        <c:OutlineButton x:Name="BtnPageCache3"
+                                         Margin="6,0,0,0"
+                                         Tag="3"
+                                         Click="OnPageCacheLimitClick" />
+                        <c:OutlineButton x:Name="BtnPageCache4"
+                                         Margin="6,0,0,0"
+                                         Tag="4"
+                                         Click="OnPageCacheLimitClick" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '离开页面后按最近使用顺序回收不用的页面实例，下次进入再重建；「不保留」最省内存，保留 2~4 个切页更快。'}" />
+                    <TextBlock Margin="0,10,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '实例体积统计会缓存到磁盘：打开实例页先秒显示上次结果，再在后台静默刷新；页面不可见时不做扫描。'}" />
+
+                    <Border Height="1"
+                            Margin="0,16,0,14"
+                            Background="{DynamicResource Border.Default}" />
+
+                    <TextBlock FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '日志级别'}" />
+                    <WrapPanel Margin="0,10,0,0">
+                        <c:OutlineButton x:Name="BtnLogDebug"
+                                         Tag="1"
+                                         Content="{loc:T '调试（最详细）'}"
+                                         Click="OnLogLevelClick" />
+                        <c:OutlineButton x:Name="BtnLogInfo"
+                                         Margin="8,0,0,0"
+                                         Tag="2"
+                                         Content="{loc:T '普通'}"
+                                         Click="OnLogLevelClick" />
+                        <c:OutlineButton x:Name="BtnLogWarn"
+                                         Margin="8,0,0,0"
+                                         Tag="3"
+                                         Content="{loc:T '仅重要（错误与警告）'}"
+                                         Click="OnLogLevelClick" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '日志级别立即生效，不用重启；排查问题时再切回「调试」。'}" />
+                </StackPanel>
             </c:SurfaceCard>
 
             <!-- 联机设置：昵称 + 游戏内 HUD -->
@@ -1461,7 +1980,7 @@
                                FontSize="11.5"
                                Foreground="{DynamicResource Text.Tertiary}"
                                TextWrapping="Wrap"
-                               Text="{loc:T '简洁模式：像 HMCL，主页只保留右下角一个「启动游戏」按钮，旁边的小箭头可切换实例；其余区域留空，尽可能露出背景图。此模式下「界面布局」里的自由定位与主页小组件不再生效。'}" />
+                               Text="{loc:T '主页只保留右下角启动按钮，其余留空；自由布局与附加小组件不再生效。'}" />
 
                     <!-- 主页内容：新闻面板的显隐（广告位固定展示，不提供开关） -->
                     <TextBlock Margin="0,16,0,0"
@@ -1503,25 +2022,92 @@
                                TextWrapping="Wrap"
                                Text="{loc:T '开启后，到了春节、中秋、国庆等节日期间，主窗口会自动出现应景装饰，并在主页底部提示当前节日；关闭后装饰与提示都不显示。默认开启。'}" />
 
+                    <!-- 主页问候语 -->
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '横幅问候语'}" />
+                    <Grid Margin="0,6,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Height="34"
+                                Padding="10,0"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Default}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Button}">
+                            <TextBox x:Name="TxtGreetingName"
+                                     VerticalContentAlignment="Center"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     CaretBrush="{DynamicResource Text.Primary}"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     TextChanged="OnGreetingTextChanged"
+                                     ToolTip="{loc:T '显示在时段问候后面，例如：早上好，舰长'}" />
+                        </Border>
+                        <Border Grid.Column="2"
+                                Height="34"
+                                Padding="10,0"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Default}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Button}">
+                            <TextBox x:Name="TxtGreetingCustom"
+                                     VerticalContentAlignment="Center"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     CaretBrush="{DynamicResource Text.Primary}"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     TextChanged="OnGreetingTextChanged"
+                                     ToolTip="{loc:T '留空则按时段自动问候（早上好 / 下午好 / 晚上好 / 夜深了）'}" />
+                        </Border>
+                    </Grid>
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '左框填昵称（会拼在时段问候后面），右框填自定义问候语（填了就直接用它，不再看时段与昵称）。'}" />
+
                     <!-- 附加小组件：打开后出现在主页，可在布局编辑器里自由摆放 -->
                     <TextBlock Margin="0,16,0,0"
                                FontSize="12"
                                Foreground="{DynamicResource Text.Secondary}"
                                Text="{loc:T '附加小组件（打开后可在布局编辑器里自由摆放）'}" />
 
-                    <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+                    <WrapPanel Margin="0,8,0,0">
                         <c:OutlineButton x:Name="BtnExtraClock"
+                                         Margin="0,0,8,6"
                                          Tag="Clock"
                                          Click="OnExtraWidgetToggleClick" />
                         <c:OutlineButton x:Name="BtnExtraMemo"
-                                         Margin="8,0,0,0"
+                                         Margin="0,0,8,6"
                                          Tag="Memo"
                                          Click="OnExtraWidgetToggleClick" />
                         <c:OutlineButton x:Name="BtnExtraMusic"
-                                         Margin="8,0,0,0"
+                                         Margin="0,0,8,6"
                                          Tag="Music"
                                          Click="OnExtraWidgetToggleClick" />
-                    </StackPanel>
+                        <c:OutlineButton x:Name="BtnExtraTodo"
+                                         Margin="0,0,8,6"
+                                         Tag="Todo"
+                                         Click="OnExtraWidgetToggleClick" />
+                        <c:OutlineButton x:Name="BtnExtraCountdown"
+                                         Margin="0,0,8,6"
+                                         Tag="Countdown"
+                                         Click="OnExtraWidgetToggleClick" />
+                        <c:OutlineButton x:Name="BtnExtraSystem"
+                                         Margin="0,0,8,6"
+                                         Tag="SystemStatus"
+                                         Click="OnExtraWidgetToggleClick" />
+                        <c:OutlineButton x:Name="BtnExtraGameStats"
+                                         Margin="0,0,8,6"
+                                         Tag="GameStats"
+                                         Click="OnExtraWidgetToggleClick" />
+                    </WrapPanel>
 
                     <!-- 时钟：制式与日期 -->
                     <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
@@ -1573,11 +2159,98 @@
                                  TextWrapping="Wrap" />
                     </Border>
 
+                    <!-- 倒计时事件 -->
+                    <TextBlock Margin="0,14,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '倒计时事件'}" />
+                    <WrapPanel Margin="0,6,0,0">
+                        <Border Width="200"
+                                Height="34"
+                                Padding="10,0"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Default}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Button}">
+                            <TextBox x:Name="TxtCountdownName"
+                                     VerticalContentAlignment="Center"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     CaretBrush="{DynamicResource Text.Primary}"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     ToolTip="{loc:T '事件名称，例如：新版本上线'}" />
+                        </Border>
+                        <Border Width="130"
+                                Height="34"
+                                Margin="8,0,0,0"
+                                Padding="10,0"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Default}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Button}">
+                            <TextBox x:Name="TxtCountdownDate"
+                                     VerticalContentAlignment="Center"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     CaretBrush="{DynamicResource Text.Primary}"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     ToolTip="{loc:T '目标日期，格式 yyyy-MM-dd，例如 2026-12-31'}" />
+                        </Border>
+                        <c:OutlineButton Margin="8,0,0,0"
+                                         Padding="12,5"
+                                         Content="{loc:T '添加事件'}"
+                                         FontSize="12"
+                                         Click="OnAddCountdownClick" />
+                    </WrapPanel>
+                    <TextBlock x:Name="LabCountdownHint"
+                               Margin="0,6,0,0"
+                               FontSize="11"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap" />
+                    <ItemsControl x:Name="PanCountdownSettings" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,0,0,6"
+                                        Padding="10,6"
+                                        Background="{DynamicResource Surface.Sunken}"
+                                        CornerRadius="{DynamicResource Radius.Item}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   VerticalAlignment="Center"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource Text.Primary}"
+                                                   Text="{Binding Text}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1"
+                                                   Margin="10,0,0,0"
+                                                   VerticalAlignment="Center"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource Text.Secondary}"
+                                                   Text="{Binding DaysText}" />
+                                        <c:OutlineButton Grid.Column="2"
+                                                         Margin="10,0,0,0"
+                                                         Padding="10,3"
+                                                         Content="{loc:T '删除'}"
+                                                         FontSize="11.5"
+                                                         Tag="{Binding}"
+                                                         Tone="Danger"
+                                                         Click="OnDeleteCountdownClick" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
                     <TextBlock Margin="0,6,0,0"
                                FontSize="11.5"
                                Foreground="{DynamicResource Text.Tertiary}"
                                TextWrapping="Wrap"
-                               Text="{loc:T '时钟、便签与音乐控制都可以在「界面布局」编辑器里拖动、缩放与隐藏。'}" />
+                               Text="{loc:T '附加小组件可在「界面布局」里拖动、缩放和隐藏。'}" />
                 </StackPanel>
             </c:SurfaceCard>
 
@@ -1612,7 +2285,7 @@
                                        FontSize="11.5"
                                        Foreground="{DynamicResource Text.Secondary}"
                                        TextWrapping="Wrap"
-                                       Text="{loc:T '安全说明：扩展不会被「执行」。启动器不加载任何程序集、不引入脚本引擎，只把清单里的文字画到卡片上；扩展目录只被读取，启动器也不会为扩展写缓存文件、不会改注册表。数据源仅做 http/https 的只读 GET，并有超时与内存缓存。'}" />
+                                       Text="{loc:T '扩展只读取 JSON 清单并展示文字，不执行代码；数据源仅支持只读 http/https 请求。'}" />
                         </Grid>
                     </Border>
 
@@ -1838,7 +2511,7 @@
                     <TextBlock FontSize="11.5"
                                Foreground="{DynamicResource Text.Tertiary}"
                                TextWrapping="Wrap"
-                               Text="{loc:T '游戏目录属于每个游戏实例，请在「游戏实例」页新建或编辑实例时指定。'}" />
+                               Text="{loc:T '游戏目录属于每个游戏实例，请在「实例管理 → 实例列表」新建或编辑实例时指定。'}" />
                     <TextBlock Margin="0,8,0,0"
                                FontSize="11.5"
                                Foreground="{DynamicResource Text.Tertiary}"
@@ -1864,7 +2537,68 @@
                                FontSize="11.5"
                                Foreground="{DynamicResource Text.Tertiary}"
                                TextWrapping="Wrap"
-                               Text="{loc:T '打开后允许同一个游戏目录被两个实例共用（一般只在「两套不同的包组合要共用同一目录」时才需要）。如果只是同一个文件夹里的两个版本，直接在实例里「添加版本」更简单。共用的实例会共用同一目录与备份，但各自的「已安装包」记录相互独立。'}" />
+                               Text="{loc:T '允许两个实例共用同一游戏目录；目录与备份共用，已安装包记录各自独立。'}" />
+
+                    <!-- 扫描本机游戏目录 -->
+                    <TextBlock Margin="0,16,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '扫描本机游戏目录'}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <c:OutlineButton x:Name="BtnScanGames"
+                                         Height="34"
+                                         Content="{loc:T '扫描本机'}"
+                                         Tone="Solid"
+                                         Click="OnScanGamesClick" />
+                        <TextBlock x:Name="LabScanStatus"
+                                   Margin="10,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource Text.Tertiary}"
+                                   TextWrapping="Wrap" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '扫描固定磁盘 4 层以内的目录，识别心灵终结 / 原版红警 2 / 尤里的复仇安装；不会修改任何文件。'}" />
+                    <ItemsControl x:Name="PanScanResults" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,0,0,6"
+                                        Padding="10,8"
+                                        Background="{DynamicResource Surface.Sunken}"
+                                        CornerRadius="{DynamicResource Radius.Item}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                            <TextBlock FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource Text.Primary}"
+                                                       Text="{Binding Title}" />
+                                            <TextBlock Margin="0,2,0,0"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource Text.Tertiary}"
+                                                       Text="{Binding Directory}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding Directory}" />
+                                        </StackPanel>
+                                        <c:OutlineButton Grid.Column="1"
+                                                         Padding="10,4"
+                                                         VerticalAlignment="Center"
+                                                         Content="{loc:T '创建实例'}"
+                                                         FontSize="11.5"
+                                                         Tag="{Binding}"
+                                                         Tone="Solid"
+                                                         Click="OnCreateFromScanClick" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
             </c:SurfaceCard>
 
@@ -1960,6 +2694,36 @@
                                Foreground="{DynamicResource Text.Tertiary}"
                                TextWrapping="Wrap"
                                Text="{loc:T '默认每次都问你是要最小化到托盘还是直接退出；也可以固定成其中一种，之后点 ×（或按 Alt+F4）就直接执行，不再询问。'}" />
+
+                    <TextBlock Margin="0,14,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource Text.Secondary}"
+                               Text="{loc:T '启动游戏后的启动器窗口'}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <c:OutlineButton x:Name="BtnLaunchWindowNone"
+                                         Tag="None"
+                                         Content="{loc:T '不处理'}"
+                                         Click="OnLaunchWindowBehaviorClick" />
+                        <c:OutlineButton x:Name="BtnLaunchWindowMinimize"
+                                         Margin="8,0,0,0"
+                                         Tag="Minimize"
+                                         Content="{loc:T '最小化到任务栏'}"
+                                         Click="OnLaunchWindowBehaviorClick" />
+                        <c:OutlineButton x:Name="BtnLaunchWindowTray"
+                                         Margin="8,0,0,0"
+                                         Tag="MinimizeToTray"
+                                         Content="{loc:T '收起到系统托盘'}"
+                                         Click="OnLaunchWindowBehaviorClick" />
+                    </WrapPanel>
+                    <c:OutlineButton x:Name="BtnRestoreAfterGameExit"
+                                     Margin="0,8,0,0"
+                                     HorizontalAlignment="Left"
+                                     Click="OnRestoreAfterGameExitClick" />
+                    <TextBlock Margin="0,6,0,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               TextWrapping="Wrap"
+                               Text="{loc:T '启动游戏后把启动器窗口自动最小化或收起到托盘，把桌面让给游戏；游戏退出时按需自动恢复窗口。'}" />
 
                     <TextBlock Margin="0,14,0,0"
                                FontSize="12"
@@ -2071,23 +2835,23 @@
                                    Text="{x:Static core:AppInfo.VersionDisplay}" />
                     </Grid>
 
-                    <TextBlock Margin="0,12,0,0"
-                               FontSize="12"
-                               Foreground="{DynamicResource Text.Secondary}"
-                               Text="{loc:T '数据目录'}" />
-                    <TextBlock x:Name="LabDataPath"
-                               Margin="0,4,0,0"
-                               FontSize="12"
-                               TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource Accent.Base}"
-                               Cursor="Hand"
-                               ToolTip="{loc:T '点击打开数据目录'}"
-                               MouseLeftButtonUp="OnOpenDataFolderClick" />
-                    <TextBlock Margin="0,6,0,0"
-                               FontSize="11.5"
-                               Foreground="{DynamicResource Text.Tertiary}"
-                               TextWrapping="Wrap"
-                               Text="{loc:T '设置、实例、插件包与日志都放在这里；可用环境变量 HMOL_DATA 重定向。'}" />
+                    <Border Margin="0,8,0,0"
+                            Padding="0,8"
+                            Background="Transparent"
+                            Cursor="Hand"
+                            ToolTip="{loc:T '点击打开数据目录'}"
+                            MouseLeftButtonUp="OnOpenDataFolderClick">
+                        <StackPanel>
+                            <TextBlock FontSize="12"
+                                       Foreground="{DynamicResource Text.Secondary}"
+                                       Text="{loc:T '数据目录'}" />
+                            <TextBlock x:Name="LabDataPath"
+                                       Margin="0,4,0,0"
+                                       FontSize="12"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource Accent.Base}" />
+                        </StackPanel>
+                    </Border>
 
                     <!-- 配置备份：换机器 / 重装后把设置与实例找回来 -->
                     <TextBlock Margin="0,12,0,0"

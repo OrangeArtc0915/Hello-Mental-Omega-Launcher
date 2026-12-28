@@ -8,6 +8,50 @@ using HMOL.Core.Localization;
 namespace HMOL.Core.Instances;
 
 /// <summary>
+/// 实例设置锁定的项目标识（可扩展）。导出 / 分享实例时可以写入锁定项，
+/// 导入后为硬锁，用户不能在本机关闭对应功能。
+/// </summary>
+public static class InstanceLockKinds
+{
+    /// <summary>强制开启联机反作弊校验。</summary>
+    public const string AntiCheat = "anticheat";
+
+    private static readonly string[] Known = [AntiCheat];
+
+    /// <summary>归一化锁定项列表：只保留已知项、去重并保留原顺序。</summary>
+    public static List<string> Normalize(IEnumerable<string>? values)
+    {
+        var result = new List<string>();
+        if (values is null) return result;
+
+        foreach (var raw in values)
+        {
+            var value = (raw ?? string.Empty).Trim().ToLowerInvariant();
+            if (value.Length == 0) continue;
+
+            var known = Known.FirstOrDefault(item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase));
+            if (known is null || result.Contains(known, StringComparer.OrdinalIgnoreCase)) continue;
+
+            result.Add(known);
+        }
+
+        return result;
+    }
+
+    /// <summary>锁定项的可读说明（用于导入提示），没有锁定项时返回空串。</summary>
+    public static string Describe(IEnumerable<string>? values)
+    {
+        var parts = new List<string>();
+        foreach (var value in Normalize(values))
+        {
+            if (value == AntiCheat) parts.Add(Loc.T("强制开启联机反作弊"));
+        }
+
+        return string.Join("、", parts);
+    }
+}
+
+/// <summary>
 /// 一个游戏实例。实例只记录「游戏装在哪」，不复制游戏本体；
 /// 实例自己的数据（安装记录、隔离区）放在 <c>instances\&lt;id&gt;\</c> 下。
 ///
@@ -83,6 +127,79 @@ public sealed class GameInstance
     /// 主页「当前实例」卡里显示它。
     /// </summary>
     public DateTime? LastLaunchedAt { get; set; }
+
+    /// <summary>实例标签（例如「联机」「测试」）：显示为小标签，可用于筛选；保存时自动去重与去空。</summary>
+    public List<string> Tags
+    {
+        get => _tags;
+        set => _tags = NormalizeTags(value);
+    }
+
+    private List<string> _tags = [];
+
+    /// <summary>是否置顶：置顶的实例在实例列表与主页切换列表中优先显示。</summary>
+    public bool Pinned { get; set; }
+
+    [JsonIgnore]
+    public string TagsDisplay => string.Join(" · ", _tags);
+
+    /// <summary>把用户输入（逗号 / 顿号 / 分号 / 换行分隔）拆成去重后的标签列表。</summary>
+    public static List<string> ParseTags(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+
+        return NormalizeTags(text.Split([',', '，', '、', ';', '；', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static List<string> NormalizeTags(IEnumerable<string>? values)
+    {
+        var result = new List<string>();
+        if (values is null) return result;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var raw in values)
+        {
+            var tag = (raw ?? string.Empty).Trim();
+            if (tag.Length == 0 || tag.Length > 24 || !seen.Add(tag)) continue;
+
+            result.Add(tag);
+            if (result.Count >= 12) break;
+        }
+
+        return result;
+    }
+
+    /// <summary>累计启动次数（成功拉起游戏进程才计数）。</summary>
+    public int PlayCount { get; set; }
+
+    /// <summary>累计游玩时长（秒）：游戏进程退出时累加本次会话时长。</summary>
+    public long PlaySeconds { get; set; }
+
+    /// <summary>启动时是否以管理员身份运行（Windows 启动器层面，不依赖游戏自身支持）。</summary>
+    public bool RunAsAdmin { get; set; }
+
+    /// <summary>是否在 Windows 图形设置里为该游戏主程序优先使用高性能显卡。</summary>
+    public bool PreferHighPerformanceGpu { get; set; }
+
+    /// <summary>启动后的进程优先级：Normal / AboveNormal / High。</summary>
+    public string ProcessPriority { get; set; } = "Normal";
+
+    /// <summary>
+    /// 被锁定的设置项（导出 / 分享实例时由导出者指定，导入后硬锁）。
+    /// 目前支持 <see cref="InstanceLockKinds.AntiCheat"/>：强制开启联机反作弊校验，无法在设置里关闭。
+    /// </summary>
+    public List<string> LockedSettings
+    {
+        get => _lockedSettings;
+        set => _lockedSettings = InstanceLockKinds.Normalize(value);
+    }
+
+    private List<string> _lockedSettings = [];
+
+    /// <summary>是否被锁定为强制开启联机反作弊。</summary>
+    [JsonIgnore]
+    public bool IsAntiCheatLocked => _lockedSettings.Contains(InstanceLockKinds.AntiCheat, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 已安装的包：键为分类目录名（"ini" / "map" / "mission" / "plugin"），值为包名（压缩包去掉扩展名）。

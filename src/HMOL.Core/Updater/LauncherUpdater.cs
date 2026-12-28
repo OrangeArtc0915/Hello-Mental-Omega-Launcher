@@ -151,8 +151,147 @@ public static class LauncherUpdater
         TryDeleteFile(StagedZipPath);
         TryDeleteFile(StagedZipPath + ".part");
 
-        for (var index = 0; index <= MaxBackupIndex; index++) TryDeleteFile(BackupPathOf(target, index));
+        // 保留最近一份旧版本作为回滚备份，其余历史备份清掉
+        var backups = new List<FileInfo>();
+        for (var index = 0; index <= MaxBackupIndex; index++)
+        {
+            var path = BackupPathOf(target, index);
+            if (File.Exists(path))
+            {
+                try { backups.Add(new FileInfo(path)); } catch { }
+            }
+        }
+
+        var keep = backups.OrderByDescending(file => file.LastWriteTimeUtc).FirstOrDefault()?.FullName;
+
+        foreach (var file in backups)
+        {
+            if (string.Equals(file.FullName, keep, StringComparison.OrdinalIgnoreCase)) continue;
+            TryDeleteFile(file.FullName);
+        }
     }
+
+    /// <summary>是否存在可用于回滚的上一版本备份（任意 .old / .old1… 中最新的一份）。</summary>
+    public static bool HasRollbackBackup => FindRollbackBackup() is not null;
+
+    /// <summary>上一版本备份的文件名（用于界面显示版本信息）。</summary>
+    public static string? RollbackBackupPath => FindRollbackBackup();
+
+    private static string? FindRollbackBackup()
+    {
+        var target = ExecutablePath;
+        if (string.IsNullOrWhiteSpace(target)) return null;
+
+        FileInfo? newest = null;
+
+        for (var index = 0; index <= MaxBackupIndex; index++)
+        {
+            var path = BackupPathOf(target, index);
+            if (!File.Exists(path)) continue;
+
+            try
+            {
+                var info = new FileInfo(path);
+                if (newest is null || info.LastWriteTimeUtc > newest.LastWriteTimeUtc) newest = info;
+            }
+            catch
+            {
+                // 读不到信息的备份跳过
+            }
+        }
+
+        return newest?.FullName;
+    }
+
+    /// <summary>
+    /// 启动「回滚到上一版本」：写一个临时 cmd 脚本，在本进程退出后把当前 exe 移走、
+    /// 把最近的 .old 备份换回来并重新启动。返回成功时调用方应尽快退出启动器。
+    /// </summary>
+    public static (bool Ok, string Message) TryStartRollback()
+    {
+        var target = ExecutablePath;
+        var backup = FindRollbackBackup();
+
+        if (string.IsNullOrWhiteSpace(target))
+            return (false, Loc.T("无法确定当前程序的位置。"));
+
+        if (backup is null)
+            return (false, Loc.T("还没有可回滚的上一版本备份（完成一次启动器自动更新后才会生成）。"));
+
+        try
+        {
+            var scriptPath = Path.Combine(Path.GetTempPath(), $"{ExePrefix}-rollback-{Environment.ProcessId}.cmd");
+            var text = BuildRollbackScriptText(Environment.ProcessId, target, backup, target + ".rollback-old", FailureNotePath);
+            File.WriteAllText(scriptPath, text, new UTF8Encoding(false));
+
+            if (!StartScript(scriptPath, out var error))
+                return (false, Loc.F("启动回滚脚本失败：{0}", error));
+
+            Log.Info(Loc.F("准备回滚启动器：{0} → {1}", target, backup));
+            return (true, Loc.T("即将回滚到上一版本并重新启动启动器。"));
+        }
+        catch (Exception ex)
+        {
+            Log.Error(Loc.T("启动回滚失败"), ex);
+            return (false, Loc.F("启动回滚失败：{0}", ex.Message));
+        }
+    }
+
+    private static string BuildRollbackScriptText(int pid, string target, string backup, string displaced, string note) => $"""
+        @echo off
+        chcp 65001 >nul
+        setlocal enabledelayedexpansion
+        set "TARGET={target}"
+        set "BACKUP={backup}"
+        set "DISPLACED={displaced}"
+        set "NOTE={note}"
+        set /a WAIT=0
+
+        :wait
+        tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul
+        if errorlevel 1 goto ready
+        set /a WAIT+=1
+        if !WAIT! GEQ 90 goto timeout
+        ping -n 2 127.0.0.1 >nul
+        goto wait
+
+        :timeout
+        > "%NOTE%" echo rollback-timeout
+        del /f /q "%~f0" >nul 2>&1
+        exit /b 2
+
+        :ready
+        set /a TRY=0
+
+        :swap
+        set /a TRY+=1
+        attrib -r -h -s "%TARGET%" >nul 2>&1
+        attrib -r -h -s "%BACKUP%" >nul 2>&1
+        del /f /q "%DISPLACED%" >nul 2>&1
+        move /y "%TARGET%" "%DISPLACED%" >nul 2>&1
+        if exist "%TARGET%" goto retry
+        move /y "%BACKUP%" "%TARGET%" >nul 2>&1
+        if not exist "%TARGET%" goto restore
+        start "" "%TARGET%"
+        del /f /q "%DISPLACED%" >nul 2>&1
+        del /f /q "%~f0" >nul 2>&1
+        exit /b 0
+
+        :restore
+        if exist "%DISPLACED%" move /y "%DISPLACED%" "%TARGET%" >nul 2>&1
+        goto retry
+
+        :retry
+        if !TRY! LSS 5 (
+          ping -n 2 127.0.0.1 >nul
+          goto swap
+        )
+
+        > "%NOTE%" echo rollback-locked
+        if exist "%TARGET%" start "" "%TARGET%"
+        del /f /q "%~f0" >nul 2>&1
+        exit /b 1
+        """;
 
     /// <summary>
     /// 读走并删除上次替换失败留下的标记，翻译成中文。没有标记时返回 null。
@@ -742,7 +881,7 @@ public static class LauncherUpdater
         :done
         start "" "%TARGET%"
         ping -n 4 127.0.0.1 >nul
-        del /f /q "%BACKUP%" >nul 2>&1
+        rem 保留旧版本备份，供设置页「回滚到上一版本」使用
         del /f /q "%~f0" >nul 2>&1
         exit /b 0
         """;

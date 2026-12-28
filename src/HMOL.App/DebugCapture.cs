@@ -47,7 +47,9 @@ internal static class DebugCapture
         ["autostart"] = 11,
         ["gamepath"] = 12,
         ["about"] = 13,
-        ["language"] = 14
+        ["language"] = 14,
+        ["advanced"] = 15,
+        ["performance"] = 16
     };
 
     /// <summary>读命令行里的 <c>--capture-home</c> 参数。没给或路径为空返回 false。</summary>
@@ -84,8 +86,9 @@ internal static class DebugCapture
 
             return value.ToLowerInvariant() switch
             {
-                "instances" or "instance" => NavPages.Instances,
-                "packages" or "package" => NavPages.Packages,
+                "instances" or "instance" => NavPages.InstanceManager,
+                "instancemanager" or "instance-manager" or "manager" => NavPages.InstanceManager,
+                "packages" or "package" => NavPages.InstanceManager,
                 "multiplayer" or "mp" => NavPages.Multiplayer,
                 "log" or "logs" => NavPages.Log,
                 "settings" or "setting" => NavPages.Settings,
@@ -100,7 +103,7 @@ internal static class DebugCapture
     private static string PageName(int page) => page switch
     {
         NavPages.Instances => Loc.T("游戏实例"),
-        NavPages.Packages => Loc.T("包管理"),
+        NavPages.InstanceManager => Loc.T("实例管理"),
         NavPages.Multiplayer => Loc.T("联机"),
         NavPages.Log => Loc.T("运行日志"),
         NavPages.Settings => Loc.T("设置"),
@@ -150,6 +153,33 @@ internal static class DebugCapture
         return null;
     }
 
+    /// <summary>
+    /// 读 <c>--capture-instmgr &lt;子页&gt;</c>：实例管理的子页（实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理，
+    /// 也接受 0-4 的下标）。没给返回 -1。
+    /// </summary>
+    private static int ReadInstMgrCategory(IReadOnlyList<string> args)
+    {
+        for (var i = 0; i < args.Count - 1; i++)
+        {
+            if (!string.Equals(args[i], "--capture-instmgr", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var value = args[i + 1].Trim().ToLowerInvariant();
+            if (int.TryParse(value, out var index)) return Math.Clamp(index, 0, 4);
+
+            return value switch
+            {
+                "instances" or "instance" or "list" => 0,
+                "packages" or "package" => 1,
+                "saves" or "save" => 2,
+                "backups" or "backup" => 3,
+                "tools" or "cleanup" => 4,
+                _ => -1
+            };
+        }
+
+        return -1;
+    }
+
     /// <summary>挂上截图：窗口还没 Loaded 就等它 Loaded，已经 Loaded 就直接排期。</summary>
     public static void Attach(MainWindow window, string path, IReadOnlyList<string> args)
     {
@@ -169,20 +199,27 @@ internal static class DebugCapture
 
         // 指定了页面就先切过去，等动效收敛再截（不要的话截的就是主页，与原来一致）
         var setupCategory = ReadSetupCategory(args);
+        var instMgrCategory = ReadInstMgrCategory(args);
         var transparent = ReadFlag(args, "--capture-transparent");
-        var page = setupCategory >= 0 ? NavPages.Settings : ReadPage(args);
+        var page = setupCategory >= 0 ? NavPages.Settings
+            : instMgrCategory >= 0 ? NavPages.InstanceManager
+            : ReadPage(args);
         if (page != NavPages.Home) window.SwitchToPage(page);
 
         // 设置页里再切到指定分类（例如 --capture-setup background 截「主页背景」那一类）
         if (setupCategory >= 0) window.SelectSetupCategory(setupCategory);
 
+        // 实例管理里再切到指定子页（例如 --capture-instmgr saves 截「存档管理」）
+        if (instMgrCategory >= 0) window.OpenInstanceManager(instMgrCategory);
+
         Log.Info(Loc.F("自动截图：目标页面={0}", PageName(page)) +
                  (setupCategory >= 0 ? Loc.F("，设置分类={0}", setupCategory) : string.Empty) +
+                 (instMgrCategory >= 0 ? Loc.F("，实例管理子页={0}", instMgrCategory) : string.Empty) +
                  Loc.F("，输出={0}", path));
 
         var timer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromMilliseconds(setupCategory >= 0 ? SettleWithCategoryMs : SettleMs)
+            Interval = TimeSpan.FromMilliseconds(setupCategory >= 0 || instMgrCategory >= 0 ? SettleWithCategoryMs : SettleMs)
         };
 
         timer.Tick += (_, _) =>

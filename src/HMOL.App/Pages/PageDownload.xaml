@@ -25,7 +25,6 @@
         <c:PageHeader x:Name="HeaderDownload"
                       Grid.Row="0"
                       Title="{loc:T '下载'}"
-                      Subtitle="{loc:T '运行库（组网组件 / 7-Zip）与启动器补丁的下载入口'}"
                       Icon="lucide/download" />
 
         <!-- 下载目录：只作用于下面「更多下载」里的文件 -->
@@ -71,27 +70,13 @@
                              Click="OnOpenDownloadDirClick" />
         </Grid>
 
-        <!-- 免责提示：只提供运行库和启动器补丁 -->
-        <Border Grid.Row="2"
-                Margin="0,12,0,0"
-                Padding="12,10"
-                Background="{DynamicResource Status.WarnSoft}"
-                CornerRadius="{DynamicResource Radius.Item}">
-            <StackPanel Orientation="Horizontal">
-                <svg:SvgIcon Width="16"
-                             Height="16"
-                             Margin="0,1,0,0"
-                             VerticalAlignment="Top"
-                             Icon="lucide/triangle-alert"
-                             IconBrush="{DynamicResource Status.Warn}" />
-                <TextBlock Margin="10,0,0,0"
-                           FontSize="12"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource Text.Primary}"
-                           TextWrapping="Wrap"
-                           Text="{loc:T '提示：只提供运行库和启动器补丁，不提供任何游戏资源！'}" />
-            </StackPanel>
-        </Border>
+        <!-- 只提供运行库和启动器补丁：用普通说明文字，不做常驻警告条 -->
+        <TextBlock Grid.Row="2"
+                   Margin="0,10,0,0"
+                   FontSize="11.5"
+                   Foreground="{DynamicResource Text.Tertiary}"
+                   TextWrapping="Wrap"
+                   Text="{loc:T '只提供运行库和启动器补丁，不提供游戏资源。'}" />
 
         <!-- 提示条 -->
         <Border x:Name="BarNotice"
@@ -188,22 +173,18 @@
                                      Click="OnManifestRefreshClick" />
                 </Grid>
 
-                <!-- 分组区块：按 download.json 里每条自己的 group 自动生成（每组一张可折叠卡片） -->
-                <StackPanel x:Name="PanGroups" Margin="0,12,0,0" />
+                <!-- 加载骨架：结构与下面自动生成的「分组卡片」一致，加载完成原位替换 -->
+                <StackPanel x:Name="PanGroupsSkeleton" Margin="0,12,0,0">
+                    <c:SurfaceCard Title="{loc:T '加载中'}" UseShadow="False" HasHoverEffect="False">
+                        <StackPanel>
+                            <Border Height="34" Background="{DynamicResource Surface.Sunken}" CornerRadius="{DynamicResource Radius.Item}" />
+                            <Border Height="34" Margin="0,6,0,0" Background="{DynamicResource Surface.Sunken}" CornerRadius="{DynamicResource Radius.Item}" />
+                        </StackPanel>
+                    </c:SurfaceCard>
+                </StackPanel>
 
-                <!-- 说明 -->
-                <c:SurfaceCard Margin="0,14,0,0" Title="{loc:T '说明'}" UseShadow="False" HasHoverEffect="False">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource DlHint}"
-                                   Text="{loc:T '联机需要组网组件（EasyTier / n2n / TAP 等，按方案下载到启动器目录的 runtime\ 下）与樱花 Frp 引擎（frpc，用樱花方案连接时自动下载）。'}" />
-                        <TextBlock Style="{StaticResource DlHint}"
-                                   Margin="0,6,0,0"
-                                   Text="{loc:T '本页内容全部来自仓库 survive 分支的 download.json：往里面加条目、改分组或地址，点「刷新列表」即可生效，不用等启动器发新版本。'}" />
-                        <TextBlock Style="{StaticResource DlHint}"
-                                   Margin="0,6,0,0"
-                                   Text="{loc:T '下载线路与启动器更新共用（设置 → 更新线路）：一个源失败会自动换另一个。大文件会分片并发下载，下完自动合并（可在「设置 → 程序更新」里关闭多线程）。多分卷会按顺序合并成一个文件。'}" />
-                    </StackPanel>
-                </c:SurfaceCard>
+                <!-- 分组区块：按 download.json 里每条自己的 group 自动生成（每组一张可折叠卡片） -->
+                <StackPanel x:Name="PanGroups" Margin="0,12,0,0" Visibility="Collapsed" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

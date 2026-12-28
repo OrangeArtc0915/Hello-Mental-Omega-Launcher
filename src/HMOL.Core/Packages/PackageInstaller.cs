@@ -239,6 +239,13 @@ public static class PackageInstaller
             var relativeFiles = ResolveTargetFiles(instance.EffectiveGameDir, contentRoot, target.TargetDirectory, packageName);
             var snapshot = InstallRecordStore.SnapshotExistingFiles(instance.EffectiveGameDir, relativeFiles);
 
+            if (instance.IsolationEnabled)
+            {
+                // 先把被覆盖前的文件收进对象库，之后禁用/切换包时能快速还原旧内容
+                PackageLayerService.EnsureInitialized(instance);
+                PackageLayerService.CapturePreImages(instance, relativeFiles);
+            }
+
             journal = new OperationJournal(scratch);
 
             // 3) 目录级替换：目标目录已存在时整体搬进隔离区，再铺新内容
@@ -317,6 +324,20 @@ public static class PackageInstaller
             {
                 message += Loc.T("\n\n⚠️ 文件已装到游戏目录，但安装记录写入失败：") +
                            Loc.T("重启后「已安装」列表可能不显示该包，也无法精确卸载。");
+            }
+
+            if (instance.IsolationEnabled)
+            {
+                try
+                {
+                    var sourceName = target.IsArchive ? packageName : recordName;
+                    PackageLayerService.RecordInstalledLayer(instance, type, recordName, sourceName, relativeFiles);
+                }
+                catch (Exception layerEx)
+                {
+                    Log.Error(Loc.F("写入包层记录失败：{0}", recordName), layerEx);
+                    message += Loc.T("\n\n⚠️ 包层记录写入失败，该包暂时无法在包管理页启用/禁用。");
+                }
             }
 
             Log.Info(Loc.F("安装完成：{0}（{1}），", recordName, PackageTypes.DirectoryNameOf(type)) +

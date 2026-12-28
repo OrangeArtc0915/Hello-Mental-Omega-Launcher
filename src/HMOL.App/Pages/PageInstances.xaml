@@ -18,7 +18,6 @@
         <c:PageHeader x:Name="HeaderInstances"
                       Grid.Row="0"
                       Title="{loc:T '游戏实例'}"
-                      Subtitle="{loc:T '每个实例记录一份游戏目录与它的插件包组合'}"
                       Icon="lucide/layers">
             <StackPanel Orientation="Horizontal">
                 <Border Width="170"
@@ -45,6 +44,9 @@
                 <c:OutlineButton Margin="8,0,0,0"
                                  Content="{loc:T '导入实例'}"
                                  Click="OnImportInstanceClick" />
+                <c:OutlineButton Margin="8,0,0,0"
+                                 Content="{loc:T '配置模板'}"
+                                 Click="OnTemplatesClick" />
                 <c:OutlineButton Margin="8,0,0,0"
                                  Content="{loc:T '刷新'}"
                                  Click="OnRefreshClick" />
@@ -97,23 +99,46 @@
                     </Grid>
                 </Border>
 
-                <!-- 实例卡片 -->
-                <ItemsControl x:Name="PanInstances">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
+                <!-- 排序：默认（当前实例优先）/ 最近启动 / 名称 -->
+                <StackPanel Margin="0,0,0,8" Orientation="Horizontal">
+                    <TextBlock VerticalAlignment="Center"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               Text="{loc:T '排序'}" />
+                    <ComboBox x:Name="CmbSort"
+                              Width="132"
+                              Height="30"
+                              Margin="8,0,0,0"
+                              VerticalContentAlignment="Center"
+                              DisplayMemberPath="Display"
+                              Foreground="{DynamicResource Text.Primary}"
+                              ToolTip="{loc:T '选择实例列表的排序方式'}"
+                              SelectionChanged="OnSortChanged" />
+                </StackPanel>
+
+                <!-- 实例卡片：横向排成一排，超出宽度时左右滚动 -->
+                <ScrollViewer x:Name="ScrollInstances"
+                              Margin="0,0,0,4"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled"
+                              PanningMode="HorizontalOnly">
+                    <ItemsControl x:Name="PanInstances">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
 
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <c:SurfaceCard Width="356"
+                            <c:SurfaceCard Width="316"
                                            Margin="0,0,14,14"
                                            Padding="0"
                                            HasHoverEffect="False"
                                            UseShadow="False">
                                 <Grid Margin="16,14,16,14">
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -180,18 +205,6 @@
                                                        Text="{Binding Summary}"
                                                        TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-
-                                        <Border Grid.Column="2"
-                                                Padding="8,2"
-                                                VerticalAlignment="Top"
-                                                Background="{DynamicResource Accent.Faint}"
-                                                CornerRadius="{DynamicResource Radius.Pill}"
-                                                Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVis}}">
-                                            <TextBlock FontSize="10.5"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource Accent.Base}"
-                                                       Text="{loc:T '当前实例'}" />
-                                        </Border>
                                     </Grid>
 
                                     <!-- 游戏目录 -->
@@ -207,14 +220,27 @@
                                                    ToolTip="{Binding GameDirToolTip}" />
                                     </StackPanel>
 
-                                    <!-- 备注 -->
-                                    <TextBlock Grid.Row="2"
-                                               Margin="0,8,0,0"
-                                               FontSize="11.5"
-                                               Foreground="{DynamicResource Text.Secondary}"
-                                               Text="{Binding Note}"
-                                               TextWrapping="Wrap"
-                                               Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                    <!-- 备注与标签 -->
+                                    <StackPanel Grid.Row="2" Margin="0,8,0,0">
+                                        <TextBlock FontSize="11.5"
+                                                   Foreground="{DynamicResource Text.Secondary}"
+                                                   Text="{Binding Note}"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Margin="0,4,0,0"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource Accent.Base}"
+                                                   Text="{Binding TagSummary}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding TagSummary}"
+                                                   Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}" />
+                                        <!-- 导出者锁定的设置：硬锁不可关，用普通说明文字而不是标签 -->
+                                        <TextBlock Margin="0,6,0,0"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource Text.Tertiary}"
+                                                   Text="{loc:T '已锁定 · 强制反作弊'}"
+                                                   Visibility="{Binding IsAntiCheatLocked, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
 
                                     <!-- 体积 -->
                                     <TextBlock Grid.Row="3"
@@ -223,8 +249,15 @@
                                                Foreground="{DynamicResource Text.Tertiary}"
                                                Text="{Binding SizeText}" />
 
+                                    <!-- 游玩统计 -->
+                                    <TextBlock Grid.Row="4"
+                                               Margin="0,4,0,0"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource Text.Tertiary}"
+                                               Text="{Binding PlayStatsText}" />
+
                                     <!-- 操作 -->
-                                    <WrapPanel Grid.Row="4" Margin="0,12,0,0">
+                                    <WrapPanel Grid.Row="5" Margin="0,12,0,0">
                                         <c:OutlineButton Padding="14,5"
                                                          Content="{loc:T '启动游戏'}"
                                                          FontSize="12.5"
@@ -239,6 +272,39 @@
                                                          Tag="{Binding Instance}"
                                                          Click="OnUseClick"
                                                          Loaded="OnUseButtonLoaded" />
+                                        <c:OutlineButton Margin="6,6,0,0"
+                                                         Padding="10,5"
+                                                         Content="{Binding HealthLabel}"
+                                                         FontSize="12.5"
+                                                         Tag="{Binding Instance}"
+                                                         ToolTip="{loc:T '点击跳到「工具与清理」并完整体检这个实例'}"
+                                                         Tone="{Binding HealthTone}"
+                                                         Click="OnHealthBadgeClick" />
+                                        <c:OutlineButton Margin="6,6,0,0"
+                                                         Padding="10,5"
+                                                         Content="{loc:T '置顶'}"
+                                                         FontSize="12.5"
+                                                         Tag="{Binding Instance}"
+                                                         Click="OnPinClick"
+                                                         Loaded="OnPinButtonLoaded" />
+                                        <c:OutlineButton Margin="6,6,0,0"
+                                                         Padding="10,5"
+                                                         Content="{loc:T '左移'}"
+                                                         FontSize="12.5"
+                                                         Tag="{Binding Instance}"
+                                                         ToolTip="{loc:T '向左移动（自定义排序）'}"
+                                                         Tone="Plain"
+                                                         Visibility="{Binding MoveVisibility}"
+                                                         Click="OnMoveLeftClick" />
+                                        <c:OutlineButton Margin="6,6,0,0"
+                                                         Padding="10,5"
+                                                         Content="{loc:T '右移'}"
+                                                         FontSize="12.5"
+                                                         Tag="{Binding Instance}"
+                                                         ToolTip="{loc:T '向右移动（自定义排序）'}"
+                                                         Tone="Plain"
+                                                         Visibility="{Binding MoveVisibility}"
+                                                         Click="OnMoveRightClick" />
                                         <c:OutlineButton Margin="6,6,0,0"
                                                          Padding="10,5"
                                                          Content="{loc:T '打开目录'}"
@@ -256,6 +322,20 @@
                                                          Visibility="{Binding IsIsolated, Converter={StaticResource BoolToVis}}" />
                                         <c:OutlineButton Margin="6,6,0,0"
                                                          Padding="10,5"
+                                                         Content="{loc:T '启动选项'}"
+                                                         FontSize="12.5"
+                                                         Tag="{Binding Instance}"
+                                                         Tone="Plain"
+                                                         Click="OnLaunchOptionsClick" />
+                                        <c:OutlineButton Margin="6,6,0,0"
+                                                         Padding="10,5"
+                                                         Content="{loc:T '复制'}"
+                                                         FontSize="12.5"
+                                                         Tag="{Binding Instance}"
+                                                         Tone="Plain"
+                                                         Click="OnDuplicateClick" />
+                                        <c:OutlineButton Margin="6,6,0,0"
+                                                         Padding="10,5"
                                                          Content="{loc:T '编辑'}"
                                                          FontSize="12.5"
                                                          Tag="{Binding Instance}"
@@ -268,6 +348,13 @@
                                                          Tag="{Binding Instance}"
                                                          Tone="Plain"
                                                          Click="OnRenameClick" />
+                                        <c:OutlineButton Margin="6,6,0,0"
+                                                         Padding="10,5"
+                                                         Content="{loc:T '分享'}"
+                                                         FontSize="12.5"
+                                                         Tag="{Binding Instance}"
+                                                         Tone="Plain"
+                                                         Click="OnShareClick" />
                                         <c:OutlineButton Margin="6,6,0,0"
                                                          Padding="10,5"
                                                          Content="{loc:T '导出'}"
@@ -287,7 +374,8 @@
                             </c:SurfaceCard>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                    </ItemsControl>
+                </ScrollViewer>
 
                 <!-- 空状态：图标底色块 + 说明 + 引导按钮（与主页空态同构） -->
                 <c:SurfaceCard x:Name="CardEmpty"
@@ -369,128 +457,6 @@
                                    Foreground="{DynamicResource Text.Secondary}"
                                    TextAlignment="Center"
                                    TextWrapping="Wrap" />
-                    </StackPanel>
-                </c:SurfaceCard>
-
-                <!-- 备份与还原 -->
-                <c:SurfaceCard x:Name="CardBackup"
-                               Margin="0,10,0,0"
-                               HasHoverEffect="False"
-                               Title="{loc:T '备份与还原'}"
-                               UseShadow="False">
-                    <StackPanel>
-                        <TextBlock x:Name="LabBackupTarget"
-                                   FontSize="11.5"
-                                   Foreground="{DynamicResource Text.Secondary}"
-                                   TextWrapping="Wrap" />
-
-                        <WrapPanel Margin="0,10,0,0">
-                            <c:OutlineButton x:Name="BtnBackup"
-                                             Padding="14,6"
-                                             Content="{loc:T '创建备份'}"
-                                             FontSize="12.5"
-                                             Tone="Solid"
-                                             Click="OnBackupClick" />
-                            <c:OutlineButton x:Name="BtnBackupOriginal"
-                                             Margin="8,0,0,0"
-                                             Padding="14,6"
-                                             Content="{loc:T '备份原版游戏'}"
-                                             FontSize="12.5"
-                                             Click="OnBackupOriginalClick" />
-                            <c:OutlineButton x:Name="BtnRestore"
-                                             Margin="8,0,0,0"
-                                             Padding="14,6"
-                                             Content="{loc:T '还原到当前实例'}"
-                                             FontSize="12.5"
-                                             Click="OnRestoreClick" />
-                            <c:OutlineButton x:Name="BtnDeleteBackup"
-                                             Margin="8,0,0,0"
-                                             Padding="14,6"
-                                             Content="{loc:T '删除备份'}"
-                                             FontSize="12.5"
-                                             Tone="Danger"
-                                             Click="OnDeleteBackupClick" />
-                            <c:OutlineButton Margin="8,0,0,0"
-                                             Padding="14,6"
-                                             Content="{loc:T '刷新列表'}"
-                                             FontSize="12.5"
-                                             Tone="Plain"
-                                             Click="OnRefreshBackupsClick" />
-                        </WrapPanel>
-
-                        <ItemsControl x:Name="PanBackups" Margin="0,12,0,0">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Margin="0,0,0,6"
-                                            Padding="10,8"
-                                            CornerRadius="{DynamicResource Radius.Item}"
-                                            Cursor="Hand"
-                                            Tag="{Binding}"
-                                            MouseEnter="OnBackupRowEnter"
-                                            MouseLeave="OnBackupRowLeave"
-                                            MouseLeftButtonUp="OnBackupRowClick">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Background" Value="{DynamicResource Surface.Sunken}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                        <Setter Property="Background" Value="{DynamicResource Accent.Faint}" />
-                                                    </DataTrigger>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter Property="Background" Value="{DynamicResource Surface.CardHover}" />
-                                                    </Trigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-
-                                            <Border Grid.Column="0"
-                                                    Width="24"
-                                                    Height="24"
-                                                    VerticalAlignment="Center"
-                                                    Background="{DynamicResource Surface.Card}"
-                                                    CornerRadius="{DynamicResource Radius.Small}">
-                                                <svg:SvgIcon Width="13"
-                                                             Height="13"
-                                                             HorizontalAlignment="Center"
-                                                             VerticalAlignment="Center"
-                                                             Icon="{Binding Icon}"
-                                                             IconBrush="{DynamicResource Text.Secondary}" />
-                                            </Border>
-                                            <StackPanel Grid.Column="1" Margin="10,0,10,0">
-                                                <TextBlock FontSize="12.5"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource Text.Primary}"
-                                                           Text="{Binding Title}"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Margin="0,2,0,0"
-                                                           FontSize="11"
-                                                           Foreground="{DynamicResource Text.Tertiary}"
-                                                           Text="{Binding Detail}"
-                                                           TextWrapping="Wrap" />
-                                            </StackPanel>
-                                            <TextBlock Grid.Column="2"
-                                                       VerticalAlignment="Center"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource Text.Tertiary}"
-                                                       Text="{Binding KindText}" />
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <TextBlock x:Name="LabBackupEmpty"
-                                   Margin="0,12,0,0"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource Text.Tertiary}"
-                                   Text="{loc:T '还没有任何备份。'}" />
                     </StackPanel>
                 </c:SurfaceCard>
             </StackPanel>

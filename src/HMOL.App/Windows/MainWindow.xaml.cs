@@ -18,6 +18,7 @@ using HMOL.App.Theme;
 using HMOL.Core.App;
 using HMOL.Core.Appearance;
 using HMOL.Core.Instances;
+using HMOL.Core.Launch;
 using HMOL.Core.Layout;
 using HMOL.Core.Localization;
 using HMOL.Core.Logging;
@@ -34,6 +35,11 @@ public partial class MainWindow : Window
 
     /// <summary>页面缓存：同一页面在会话内只创建一次，切换时只切可见性。</summary>
     private readonly Dictionary<int, LauncherPage> _pages = new();
+
+    /// <summary>页面最近使用顺序（越大越新），供离屏页面自动回收按 LRU 挑选。</summary>
+    private readonly Dictionary<int, long> _pageLastUsed = new();
+
+    private long _pageClock;
 
     /// <summary>可自定义的导航项：元素标识 → 实际控件。标识与 <see cref="LayoutElements"/> 一一对应。</summary>
     private readonly Dictionary<string, NavItem> _layoutTargets = new(StringComparer.OrdinalIgnoreCase);
@@ -55,6 +61,9 @@ public partial class MainWindow : Window
 
     /// <summary>联机页的分类项（组网 / 大厅 / 对端 / 引擎日志），下标与 <c>Tag</c> 一一对应。</summary>
     private readonly NavItem[] _mpCategories;
+
+    /// <summary>实例管理页的子页项（实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理），下标与 <c>Tag</c> 一一对应。</summary>
+    private readonly NavItem[] _instMgrCategories;
 
     private readonly bool _ready;
     private int _currentPage = -1;
@@ -79,15 +88,38 @@ public partial class MainWindow : Window
     /// <summary>进入联机页之前停留的页面，供侧栏「返回」用。</summary>
     private int _pageBeforeMultiplayer = NavPages.Home;
 
+    /// <summary>实例管理当前停在哪个子页（每次从主导航进入都回到「实例列表」）。</summary>
+    private int _instMgrCategory;
+
+    /// <summary>程序化改实例管理子页选中态时挡掉 Checked。</summary>
+    private bool _suppressInstMgrCategory;
+
+    /// <summary>进入实例管理页之前停留的页面，供子侧栏「返回」用。</summary>
+    private int _pageBeforeInstanceManager = NavPages.Home;
+
     /// <summary>用户明确要求退出（托盘菜单 / 程序自身收尾），此时才允许真正关闭窗口。</summary>
     private bool _exitRequested;
 
     /// <summary>背景音乐是被「游戏启动」临时暂停的：游戏退出后要接着放。</summary>
     private bool _bgmPausedForGame;
 
+    /// <summary>上一刻游戏是否在运行，用来识别启动 / 退出这两个跳变。</summary>
+    private bool _gameWasRunning;
+
+    /// <summary>本次游戏会话是否由启动器自动隐藏 / 最小化了窗口，退出时据此恢复。</summary>
+    private bool _autoHiddenForGame;
+    private bool _autoMinimizedForGame;
+
+    /// <summary>全局热键钩子：窗口句柄销毁前记得解挂并注销热键。</summary>
+    private HwndSource? _hotkeySource;
+    private IntPtr _hotkeyHandle;
+    private bool _hotkeyShow;
+    private bool _hotkeyGame;
+
     public MainWindow()
     {
         InitializeComponent();
+        ApplySavedWindowPlacement();
         _ready = true;
 
         // 设置分类项按 Tag 顺序抓成表：切分类时按下标同步选中态，不必写一堆 if
@@ -110,6 +142,7 @@ public partial class MainWindow : Window
             SetupCatAbout,
             SetupCatLanguage,
             SetupCatAdvanced,
+            SetupCatPerformance,
         ];
 
         _setupGroups =
@@ -131,6 +164,16 @@ public partial class MainWindow : Window
             MpCatHall,
             MpCatPeers,
             MpCatLog,
+        ];
+
+        // 实例管理子页项同理：顺序与侧栏的 Tag 对齐
+        _instMgrCategories =
+        [
+            InstMgrCatInstances,
+            InstMgrCatPackages,
+            InstMgrCatSaves,
+            InstMgrCatBackups,
+            InstMgrCatTools,
         ];
 
         // 图标是资源引用，写错只会静默不显示；这里记一条自检日志，便于确认真的加载到了
@@ -171,6 +214,8 @@ public partial class MainWindow : Window
             ThemeService.ThemeChanged -= ApplyBackground;
             Loc.Changed -= OnLanguageChanged;
             GameSessionHub.StateChanged -= OnGameSessionStateChanged;
+            GameSessionHub.LaunchFailed -= OnGameLaunchFailed;
+            UnregisterHotkeys();
         };
 
         // 关闭按钮按托盘策略走：托盘可用时只收起窗口，真正退出由托盘菜单决定
@@ -184,8 +229,192 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateBackgroundPause();
         IsVisibleChanged += (_, _) => UpdateBackgroundPause();
 
+        // 鼠标离开窗口时让节日装饰的视差平滑回中，避免停在偏移位置
+        MouseLeave += (_, _) => FestivalView.SetPointer(0, 0);
+
         // 游戏启动后把背景视频与背景音乐也停掉，把 CPU / GPU 让给游戏；退出后再恢复
         GameSessionHub.StateChanged += OnGameSessionStateChanged;
+        GameSessionHub.LaunchFailed += OnGameLaunchFailed;
+    }
+
+    // ————— 窗口位置记忆 / 启动后窗口行为 —————
+    /// <summary>按上次关闭时记住的位置与大小恢复主窗口；位置已不在任何屏幕内时只恢复大小。</summary>
+    private void ApplySavedWindowPlacement()
+    {
+        var placement = SettingsStore.Current.WindowPlacement;
+        if (placement is null || !placement.HasPlacement) return;
+
+        if (placement.Width < MinWidth || placement.Height < MinHeight ||
+            placement.Width > 10000 || placement.Height > 10000)
+            return;
+
+        var virtualLeft = SystemParameters.VirtualScreenLeft;
+        var virtualTop = SystemParameters.VirtualScreenTop;
+        var virtualRight = virtualLeft + SystemParameters.VirtualScreenWidth;
+        var virtualBottom = virtualTop + SystemParameters.VirtualScreenHeight;
+        const double minVisible = 120;
+
+        var visible = placement.Left + placement.Width >= virtualLeft + minVisible &&
+                      placement.Left <= virtualRight - minVisible &&
+                      placement.Top + placement.Height >= virtualTop + minVisible &&
+                      placement.Top <= virtualBottom - minVisible;
+
+        if (!visible)
+        {
+            Width = placement.Width;
+            Height = placement.Height;
+            return;
+        }
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = placement.Left;
+        Top = placement.Top;
+        Width = placement.Width;
+        Height = placement.Height;
+
+        if (placement.Maximized) WindowState = WindowState.Maximized;
+    }
+
+    /// <summary>关闭时记住窗口位置、大小与最大化状态（下次启动恢复）。</summary>
+    internal void SaveWindowPlacement()
+    {
+        try
+        {
+            var bounds = WindowState == WindowState.Normal
+                ? new Rect(Left, Top, ActualWidth, ActualHeight)
+                : RestoreBounds;
+
+            if (bounds.Width < MinWidth || bounds.Height < MinHeight)
+                bounds = new Rect(Left, Top, ActualWidth, ActualHeight);
+
+            if (double.IsNaN(bounds.Left) || double.IsInfinity(bounds.Left) ||
+                double.IsNaN(bounds.Top) || double.IsInfinity(bounds.Top) ||
+                bounds.Width <= 0 || bounds.Height <= 0)
+                return;
+
+            SettingsStore.Current.WindowPlacement = new WindowPlacementSettings
+            {
+                HasPlacement = true,
+                Left = bounds.Left,
+                Top = bounds.Top,
+                Width = bounds.Width,
+                Height = bounds.Height,
+                Maximized = WindowState == WindowState.Maximized
+            };
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(Loc.F("保存窗口位置失败：{0}", ex.Message));
+        }
+    }
+
+    /// <summary>
+    /// 游戏启动 / 退出时按设置处理启动器窗口：启动后最小化或收起到托盘，退出后按需恢复。
+    /// </summary>
+    private void SyncLaunchWindowBehavior()
+    {
+        var running = GameSessionHub.IsRunning;
+
+        if (running && !_gameWasRunning)
+        {
+            _gameWasRunning = true;
+            var behavior = SettingsStore.Current.AfterLaunchWindowBehavior;
+
+            if (behavior == LaunchWindowBehavior.Minimize && WindowState != WindowState.Minimized)
+            {
+                WindowState = WindowState.Minimized;
+                _autoMinimizedForGame = true;
+            }
+            else if (behavior == LaunchWindowBehavior.MinimizeToTray && IsVisible)
+            {
+                if (App.TrayAvailable)
+                {
+                    Hide();
+                    _autoHiddenForGame = true;
+                }
+                else
+                {
+                    WindowState = WindowState.Minimized;
+                    _autoMinimizedForGame = true;
+                }
+            }
+
+            return;
+        }
+
+        if (running || !_gameWasRunning) return;
+
+        _gameWasRunning = false;
+
+        if (!SettingsStore.Current.RestoreWindowAfterGameExit)
+        {
+            _autoHiddenForGame = false;
+            _autoMinimizedForGame = false;
+            return;
+        }
+
+        if (_autoHiddenForGame)
+        {
+            _autoHiddenForGame = false;
+            ShowFromTray();
+        }
+
+        if (_autoMinimizedForGame)
+        {
+            _autoMinimizedForGame = false;
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+        }
+    }
+
+    /// <summary>启动失败：汇总检查与日志线索，弹出可复制的自动诊断窗口。</summary>
+    private void OnGameLaunchFailed(GameInstance instance, string error)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => OnGameLaunchFailed(instance, error)));
+            return;
+        }
+
+        _ = ShowLaunchDiagnosisAsync(instance, error);
+    }
+
+    private async Task ShowLaunchDiagnosisAsync(GameInstance instance, string error)
+    {
+        string text;
+
+        try
+        {
+            text = await Task.Run(() => LaunchDiagnosisService.Build(instance, error));
+        }
+        catch (Exception ex)
+        {
+            text = Loc.F("生成诊断信息失败：{0}", ex.Message);
+        }
+
+        var owner = IsVisible ? this : null;
+        var choice = ChoiceWindow.Ask(owner, Loc.T("启动失败自动诊断"),
+            Loc.F("「{0}」启动失败。", instance.Name), text, DialogIcon.Warn,
+            new ChoiceOption(Loc.T("复制诊断信息"), "copy"),
+            new ChoiceOption(Loc.T("前往体检"), "health", ButtonTone.Solid),
+            new ChoiceOption(Loc.T("知道了"), "ok"));
+
+        if (choice == "copy")
+        {
+            try
+            {
+                Clipboard.SetText(text);
+                ChoiceWindow.Info(owner, Loc.T("启动失败自动诊断"), Loc.T("诊断信息已复制到剪贴板。"));
+            }
+            catch (Exception ex)
+            {
+                ChoiceWindow.Warn(owner, Loc.T("启动失败自动诊断"), Loc.F("复制失败：{0}", ex.Message));
+            }
+        }
+        else if (choice == "health")
+        {
+            OpenHealthForInstance(instance);
+        }
     }
 
     /// <summary>
@@ -288,6 +517,8 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        SaveWindowPlacement();
+
         if (_exitRequested) return;
 
         // 没有托盘就无法恢复窗口，这时关窗即退出（ShutdownMode 是 OnExplicitShutdown，必须自己收尾）
@@ -358,23 +589,47 @@ public partial class MainWindow : Window
         SettingsStore.Save();
     }
 
-    /// <summary>收起到托盘只是 <c>Hide()</c>，WindowState 仍是 Normal，必须连可见性一起判断。</summary>
+    /// <summary>
+    /// 收起到托盘只是 <c>Hide()</c>，WindowState 仍是 Normal，必须连可见性一起判断。
+    /// 背景动画还会在「性能模式 / 背景仅主页播放」且当前不在主页时一起暂停，省得在别的页面空转。
+    /// </summary>
     private void UpdateBackgroundPause()
     {
-        var paused = WindowState == WindowState.Minimized || !IsVisible || GameSessionHub.IsRunning;
+        var windowPaused = WindowState == WindowState.Minimized || !IsVisible || GameSessionHub.IsRunning;
+        var settings = SettingsStore.Current;
+        var homeOnly = settings.PerformanceMode || settings.PauseBackgroundOutsideHome;
+        var page = _currentPage < 0 ? NavPages.Home : _currentPage;
 
-        BackgroundView.SetPaused(paused);
-        FestivalView.SetPaused(paused);
+        BackgroundView.SetPaused(windowPaused || (homeOnly && page != NavPages.Home));
+        FestivalView.SetPaused(windowPaused);
     }
 
     /// <summary>设置页切换「节日特效」开关后立即生效：装饰层重读设置并启停。</summary>
     internal void RefreshFestivalEffects() => FestivalView.Refresh();
 
+    /// <summary>设置页切换性能模式 / 背景仅主页播放后立即生效：重铺背景（去掉模糊）并按新规则决定是否暂停。</summary>
+    internal void RefreshPerformanceSettings()
+    {
+        ApplyBackground();
+        UpdateBackgroundPause();
+    }
+
     /// <summary>游戏进程状态变化可能在后台线程触发，切回 UI 线程再改资源状态。</summary>
     private void OnGameSessionStateChanged()
     {
-        if (Dispatcher.CheckAccess()) SyncGameResourcePause();
-        else Dispatcher.InvokeAsync(SyncGameResourcePause);
+        if (Dispatcher.CheckAccess())
+        {
+            SyncGameResourcePause();
+            SyncLaunchWindowBehavior();
+        }
+        else
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                SyncGameResourcePause();
+                SyncLaunchWindowBehavior();
+            });
+        }
     }
 
     /// <summary>游戏运行时暂停背景视频与背景音乐，退出后恢复（只恢复自己暂停过的那一份）。</summary>
@@ -418,7 +673,7 @@ public partial class MainWindow : Window
     internal static string PageKey(int page) => page switch
     {
         NavPages.Instances => "instances",
-        NavPages.Packages => "packages",
+        NavPages.InstanceManager => "packages",
         NavPages.Multiplayer => "multiplayer",
         NavPages.Download => "download",
         NavPages.Log => "log",
@@ -457,18 +712,21 @@ public partial class MainWindow : Window
             simple ? "Brush.SimpleBackdrop" : "Brush.WindowBackground");
     }
 
-    /// <summary>鼠标视差：把光标在主窗口里的归一化位置（−1..1）交给背景层。</summary>
+    /// <summary>鼠标视差：把光标在主窗口里的归一化位置（−1..1）交给背景层与节日装饰层。</summary>
     private void OnRootMouseMove(object sender, MouseEventArgs e)
     {
-        if (!SettingsStore.Current.Background.Parallax) return;
-
         if (ActualWidth <= 0 || ActualHeight <= 0) return;
 
         var position = e.GetPosition(this);
+        var nx = position.X / ActualWidth * 2 - 1;
+        var ny = position.Y / ActualHeight * 2 - 1;
 
-        BackgroundView.SetParallax(
-            position.X / ActualWidth * 2 - 1,
-            position.Y / ActualHeight * 2 - 1);
+        // 节日装饰的轻微联动独立于背景壁纸视差开关，始终可用
+        FestivalView.SetPointer(nx, ny);
+
+        if (!SettingsStore.Current.Background.Parallax || SettingsStore.Current.PerformanceMode) return;
+
+        BackgroundView.SetParallax(nx, ny);
     }
 
     /// <summary>
@@ -618,6 +876,99 @@ public partial class MainWindow : Window
             RootGrid.SetResourceReference(Panel.BackgroundProperty, "Surface.Window");
             Log.Warn(Loc.T("系统未启用 DWM 合成，窗口退化为纯色模式"));
         }
+
+        // 全局热键：Ctrl+Alt+H 显示主窗口，Ctrl+Alt+G 启动 / 停止当前游戏
+        _hotkeyHandle = handle;
+        _hotkeySource = HwndSource.FromHwnd(handle);
+        _hotkeySource?.AddHook(HotkeyWndProc);
+        RefreshGlobalHotkeys();
+    }
+
+    /// <summary>按设置注册 / 注销全局热键；设置页切换开关或改快捷键后调用。</summary>
+    internal void RefreshGlobalHotkeys()
+    {
+        if (_hotkeyHandle == IntPtr.Zero) return;
+
+        UnregisterHotkeys();
+
+        var settings = SettingsStore.Current;
+        if (!settings.EnableGlobalHotkeys) return;
+
+        // 设置里存的快捷键格式坏了就退回默认的 Ctrl+Alt+H / Ctrl+Alt+G，保证热键始终可用
+        if (!HotkeyBinding.TryParse(settings.HotkeyShowWindow, out var showBinding, out _))
+            HotkeyBinding.TryParse("Ctrl+Alt+H", out showBinding, out _);
+
+        if (!HotkeyBinding.TryParse(settings.HotkeyToggleGame, out var gameBinding, out _))
+            HotkeyBinding.TryParse("Ctrl+Alt+G", out gameBinding, out _);
+
+        if (showBinding is null || gameBinding is null) return;
+
+        _hotkeyShow = GlobalHotkeys.Register(_hotkeyHandle, GlobalHotkeys.IdShowWindow, showBinding);
+        _hotkeyGame = GlobalHotkeys.Register(_hotkeyHandle, GlobalHotkeys.IdToggleGame, gameBinding);
+
+        if (!_hotkeyShow && !_hotkeyGame)
+        {
+            Log.Warn(Loc.F("全局热键注册失败：{0} / {1} 可能已被其它程序占用",
+                showBinding.Display, gameBinding.Display));
+        }
+        else
+        {
+            Log.Info(Loc.F("全局热键已注册：显示窗口 {0}，启动/停止游戏 {1}",
+                _hotkeyShow ? showBinding.Display : Loc.T("失败"),
+                _hotkeyGame ? gameBinding.Display : Loc.T("失败")));
+        }
+    }
+
+    private void UnregisterHotkeys()
+    {
+        if (_hotkeyHandle == IntPtr.Zero) return;
+
+        if (_hotkeyShow) GlobalHotkeys.Unregister(_hotkeyHandle, GlobalHotkeys.IdShowWindow);
+        if (_hotkeyGame) GlobalHotkeys.Unregister(_hotkeyHandle, GlobalHotkeys.IdToggleGame);
+
+        _hotkeyShow = false;
+        _hotkeyGame = false;
+
+        if (_hotkeySource is not null)
+        {
+            _hotkeySource.RemoveHook(HotkeyWndProc);
+            _hotkeySource = null;
+        }
+    }
+
+    private IntPtr HotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg != GlobalHotkeys.WmHotkey) return IntPtr.Zero;
+
+        var id = wParam.ToInt32();
+
+        if (id == GlobalHotkeys.IdShowWindow)
+        {
+            handled = true;
+            ShowFromTray();
+        }
+        else if (id == GlobalHotkeys.IdToggleGame)
+        {
+            handled = true;
+            ToggleGameFromHotkey();
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private async void ToggleGameFromHotkey()
+    {
+        if (GameSessionHub.IsRunning)
+        {
+            GameSessionHub.Kill();
+            return;
+        }
+
+        var instance = InstanceManager.Current;
+        if (instance is null) return;
+
+        // 启动失败时 GameSessionHub 会触发 LaunchFailed，由自动诊断弹窗统一提示
+        await GameSessionHub.TryLaunchPickedAsync(this, instance);
     }
 
     // ————— 导航 —————
@@ -627,6 +978,9 @@ public partial class MainWindow : Window
         if (!_ready || _suppressNavCheck) return;
         if (sender is not FrameworkElement { Tag: string tag }) return;
         if (!int.TryParse(tag, out var page)) return;
+
+        // 从主导航点「实例管理」总是先回到实例列表；子页内跳转走 SelectInstanceManagerCategory
+        if (page == NavPages.InstanceManager && _currentPage != page) _instMgrCategory = 0;
 
         SwitchToPage(page);
     }
@@ -659,9 +1013,10 @@ public partial class MainWindow : Window
         }
 #endif
 
-        // 记下是从哪个页面进的设置 / 联机，它们侧栏里的「返回」要回到那儿
+        // 记下是从哪个页面进的设置 / 联机 / 实例管理，它们侧栏里的「返回」要回到那儿
         if (page == NavPages.Settings && from >= 0) _pageBeforeSettings = from;
         if (page == NavPages.Multiplayer && from >= 0) _pageBeforeMultiplayer = from;
+        if (page == NavPages.InstanceManager && from >= 0) _pageBeforeInstanceManager = from;
 
         // 每次进设置页都从「分组列表」开始，不直接落到上次的分类
         if (page == NavPages.Settings && from != NavPages.Settings) _setupLevel = 0;
@@ -670,14 +1025,53 @@ public partial class MainWindow : Window
         SyncNavSelection(page);
         ApplySidebarMode(page);
 
+        // 实例管理：先按窗口记的子页号把对应子页亮出来，再由页面的 OnEnter 播入场动画
+        if (target is PageInstanceManager hub) hub.PrepareCategory(_instMgrCategory);
+
         // 每个页面可以有自己的背景（设置 → 主页背景 → 每页独立背景）
         ApplyBackground();
+        UpdateBackgroundPause();
 
         Log.Info(Loc.F("切换到页面 {0}", page));
 
         target.Visibility = Visibility.Visible;
         target.OnEnter();
         RunEnterAnimation(target);
+
+        _pageLastUsed[page] = ++_pageClock;
+        TrimPageCache();
+    }
+
+    /// <summary>
+    /// 离屏页面自动回收：按最近使用顺序回收不在当前页的缓存页面，压低长期使用的内存占用；
+    /// 回收的页面下次进入时会按需重新创建。
+    /// </summary>
+    private void TrimPageCache()
+    {
+        var settings = SettingsStore.Current;
+        if (!settings.RecycleHiddenPages) return;
+
+        var keepHidden = Math.Clamp(settings.HiddenPageCacheLimit, 0, 6);
+
+        while (_pages.Count > keepHidden + 1)
+        {
+            var victim = _pages.Keys
+                .Where(key => key != _currentPage)
+                .OrderBy(key => _pageLastUsed.TryGetValue(key, out var used) ? used : 0)
+                .FirstOrDefault(-1);
+
+            if (victim < 0) break;
+
+            var page = _pages[victim];
+            _pages.Remove(victim);
+            _pageLastUsed.Remove(victim);
+
+            page.Visibility = Visibility.Collapsed;
+            page.OnDestroyed();
+            PanContent.Children.Remove(page);
+
+            Log.Info(Loc.F("已回收离屏页面 {0}", page.GetType().Name));
+        }
     }
 
     /// <summary>当前显示的页面。给自检用。</summary>
@@ -691,7 +1085,7 @@ public partial class MainWindow : Window
         LauncherPage created = page switch
         {
             NavPages.Instances => new PageInstances(),
-            NavPages.Packages => new PagePackages(),
+            NavPages.InstanceManager => new PageInstanceManager(),
             NavPages.Multiplayer => new PageMultiplayer(),
             NavPages.Download => new PageDownload(),
             NavPages.Log => new PageLog(),
@@ -707,6 +1101,7 @@ public partial class MainWindow : Window
         if (created is PageHome home) home.ApplyHomeLayout(LayoutStore.Active);
 
         _pages[page] = created;
+        _pageLastUsed[page] = ++_pageClock;
         return created;
     }
 
@@ -742,6 +1137,7 @@ public partial class MainWindow : Window
         }
 
         _pages.Clear();
+        _pageLastUsed.Clear();
 
         // SwitchToPage 对「已经停在当前页」直接返回，这里先把游标清掉，强制它整条流程重走一遍
         _currentPage = -1;
@@ -771,8 +1167,7 @@ public partial class MainWindow : Window
         _suppressNavCheck = true;
 
         NavHome.IsChecked = page == NavPages.Home;
-        NavInstances.IsChecked = page == NavPages.Instances;
-        NavPackages.IsChecked = page == NavPages.Packages;
+        NavInstanceManager.IsChecked = page == NavPages.InstanceManager;
         NavMultiplayer.IsChecked = page == NavPages.Multiplayer;
         NavDownload.IsChecked = page == NavPages.Download;
         NavLog.IsChecked = page == NavPages.Log;
@@ -791,7 +1186,7 @@ public partial class MainWindow : Window
         [9],
         [11, 12, 13],
         [14],
-        [15]
+        [15, 16]
     ];
 
     /// <summary>侧栏当前停在哪一层：0 = 分组列表，1 = 某一组的分类列表。</summary>
@@ -810,23 +1205,27 @@ public partial class MainWindow : Window
         9 => 2,
         10 => 0,
         14 => 4,
-        15 => 5,
+        >= 15 => 5,
         _ => 3
     };
 
     /// <summary>
-    /// 在设置页 / 联机页用各自的分类栏顶替主导航栏，切到别的页面再换回来。
+    /// 在设置页 / 联机页 / 实例管理页用各自的分类栏顶替主导航栏，切到别的页面再换回来。
     /// 设置页分两级：先只列六个分组，点进某组才显示该组的分类。
     /// </summary>
     private void ApplySidebarMode(int page)
     {
         var inSetup = page == NavPages.Settings;
         var inMultiplayer = page == NavPages.Multiplayer;
+        var inInstanceManager = page == NavPages.InstanceManager;
 
         ShowSidebarPanel(PanSetupGroups, inSetup && _setupLevel == 0);
         ShowSidebarPanel(PanSetupNav, inSetup && _setupLevel == 1);
         ShowSidebarPanel(PanMultiplayerNav, inMultiplayer);
-        ShowSidebarPanel(PanSidebarNav, !inSetup && !inMultiplayer);
+        ShowSidebarPanel(PanInstanceManagerNav, inInstanceManager);
+        ShowSidebarPanel(PanSidebarNav, !inSetup && !inMultiplayer && !inInstanceManager);
+
+        if (inInstanceManager) SyncInstanceManagerCategorySelection();
 
         if (!inSetup) return;
 
@@ -997,6 +1396,96 @@ public partial class MainWindow : Window
         _suppressMpCategory = false;
 
         (GetPage(NavPages.Multiplayer) as PageMultiplayer)?.SwitchCategory(index);
+    }
+
+    // ————— 实例管理页的子侧栏 —————
+
+    private void OnInstanceManagerCategoryChecked(object sender, RoutedEventArgs e)
+    {
+        if (!_ready || _suppressInstMgrCategory) return;
+        if (sender is not FrameworkElement { Tag: string tag }) return;
+        if (!int.TryParse(tag, out var index)) return;
+
+        SelectInstanceManagerCategory(index);
+    }
+
+    /// <summary>子侧栏「返回」：回到进实例管理之前停留的那个页面。</summary>
+    private void OnInstanceManagerBackClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is NavItem item) item.IsChecked = false;
+
+        SwitchToPage(_pageBeforeInstanceManager);
+    }
+
+    /// <summary>
+    /// 切到实例管理的某个子页（实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理）：
+    /// 同步子侧栏选中态，再让页面换上对应视图。不在实例管理页时先切进去。
+    /// </summary>
+    internal void SelectInstanceManagerCategory(int index)
+    {
+        if (_instMgrCategories is null || _instMgrCategories.Length == 0) return;
+
+        if (index < 0 || index >= _instMgrCategories.Length) index = 0;
+
+        if (_currentPage != NavPages.InstanceManager)
+        {
+            _instMgrCategory = index;
+            SwitchToPage(NavPages.InstanceManager);
+            return;
+        }
+
+        _instMgrCategory = index;
+
+        SyncInstanceManagerCategorySelection();
+        (GetPage(NavPages.InstanceManager) as PageInstanceManager)?.SwitchCategory(index);
+    }
+
+    /// <summary>供实例卡片跳到「工具与清理」并对指定实例做一次完整体检。</summary>
+    internal void OpenHealthForInstance(GameInstance instance)
+    {
+        if (_instMgrCategories is null || _instMgrCategories.Length == 0) return;
+
+        const int healthCategory = 4;
+
+        if (_currentPage == NavPages.InstanceManager)
+        {
+            SelectInstanceManagerCategory(healthCategory);
+        }
+        else
+        {
+            _instMgrCategory = healthCategory;
+            SwitchToPage(NavPages.InstanceManager);
+        }
+
+        (GetPage(NavPages.InstanceManager) as PageInstanceManager)?.ShowHealthFor(instance);
+    }
+
+    /// <summary>供其它页面（如包管理里的「去选择实例」）跳到实例管理的指定子页。</summary>
+    internal void OpenInstanceManager(int category = 0)
+    {
+        if (_instMgrCategories is null || _instMgrCategories.Length == 0) return;
+        if (category < 0 || category >= _instMgrCategories.Length) category = 0;
+
+        if (_currentPage == NavPages.InstanceManager)
+        {
+            SelectInstanceManagerCategory(category);
+            return;
+        }
+
+        _instMgrCategory = category;
+        SwitchToPage(NavPages.InstanceManager);
+    }
+
+    private void SyncInstanceManagerCategorySelection()
+    {
+        if (_instMgrCategories is null) return;
+
+        _suppressInstMgrCategory = true;
+
+        for (var i = 0; i < _instMgrCategories.Length; i++)
+            _instMgrCategories[i].IsChecked = i == _instMgrCategory;
+
+        _suppressInstMgrCategory = false;
     }
 
     // ————— 页面进入动画 —————

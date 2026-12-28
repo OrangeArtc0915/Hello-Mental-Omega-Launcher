@@ -30,6 +30,8 @@ public sealed class AvailableRowItem
 
     public bool IsInstalled { get; }
 
+    public string InstallText => IsInstalled ? Loc.T("更新") : Loc.T("安装");
+
     public string Detail
     {
         get
@@ -42,22 +44,52 @@ public sealed class AvailableRowItem
     }
 }
 
-/// <summary>「已安装」列表里的一行。包目录里找不到源文件时只提醒，不阻止卸载。</summary>
+/// <summary>「已安装」列表里的一行。隔离实例还带包层状态，可单独启用/禁用。</summary>
 public sealed class InstalledRowItem
 {
-    public InstalledRowItem(string name, PackageEntry? entry)
+    public InstalledRowItem(string name, PackageEntry? entry, PackageLayer? layer = null)
     {
         Name = name;
         Entry = entry;
+        Layer = layer;
     }
 
     public string Name { get; }
 
     public PackageEntry? Entry { get; }
 
-    public string Detail => Entry is null
-        ? Loc.T("包目录里已找不到源文件，仍可按记录卸载")
-        : Loc.F("来源：{0}", Entry.FullPath);
+    /// <summary>隔离实例里的包层；非隔离实例或没有记录的旧包为 null。</summary>
+    public PackageLayer? Layer { get; }
+
+    public bool HasLayer => Layer is not null;
+
+    public bool IsEnabled => Layer?.Enabled ?? true;
+
+    public string ToggleText => IsEnabled ? Loc.T("禁用") : Loc.T("启用");
+
+    /// <summary>启用是可执行的主操作，用实心强调色突出；禁用用描边按钮，避免与危险操作混淆。</summary>
+    public ButtonTone ToggleTone => IsEnabled ? ButtonTone.Outline : ButtonTone.Solid;
+
+    public string StatusText => Layer is null
+        ? Loc.T("已安装")
+        : IsEnabled ? Loc.T("已启用") : Loc.T("已禁用");
+
+    public string Detail
+    {
+        get
+        {
+            if (Entry is null)
+            {
+                return Layer is { Enabled: false }
+                    ? Loc.T("已禁用 · 包目录里已找不到源文件，启用前需重新导入")
+                    : Loc.T("包目录里已找不到源文件，仍可按记录卸载");
+            }
+
+            return Layer is { Enabled: false }
+                ? Loc.F("已禁用 · 来源：{0}", Entry.FullPath)
+                : Loc.F("来源：{0}", Entry.FullPath);
+        }
+    }
 }
 
 /// <summary>
@@ -77,6 +109,9 @@ public partial class PagePackages : LauncherPage
     /// <summary>最近一次列出的可用包与已安装名，筛选时直接在这份数据上过滤，不重扫磁盘。</summary>
     private IReadOnlyList<PackageEntry> _entries = [];
     private IReadOnlyList<string> _installedNames = [];
+    private IReadOnlyList<PackageLayer> _layers = [];
+    private IReadOnlyList<PackagePreset> _presets = [];
+    private IReadOnlyList<LayerConflict> _conflicts = [];
 
     /// <summary>包名筛选关键词（空串表示不过滤）。</summary>
     private string _filter = string.Empty;
@@ -233,7 +268,55 @@ public partial class PagePackages : LauncherPage
         _entries = entries;
         _installedNames = instance?.InstalledOf(type) ?? [];
 
+        IReadOnlyList<PackageLayer> layers = [];
+        IReadOnlyList<PackagePreset> presets = [];
+        IReadOnlyList<LayerConflict> conflicts = [];
+
+        if (instance is { IsolationEnabled: true })
+        {
+            try
+            {
+                layers = await Task.Run(() => PackageLayerService.List(instance, type));
+                presets = await Task.Run(() => PackagePresetService.List(instance));
+                conflicts = await Task.Run(() => PackageLayerService.FindConflicts(instance));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(Loc.F("读取包层记录失败：{0}", ex.Message));
+            }
+        }
+
+        if (type != _type) return;
+
+        _layers = layers;
+        _presets = presets;
+        _conflicts = conflicts;
+
+        UpdateLayerTools(instance);
         ApplyFilter();
+    }
+
+    private void UpdateLayerTools(GameInstance? instance)
+    {
+        if (PanLayerTools is null) return;
+
+        var isolated = instance is { IsolationEnabled: true };
+        PanLayerTools.Visibility = isolated ? Visibility.Visible : Visibility.Collapsed;
+        if (!isolated) return;
+
+        var selected = CmbPresets.SelectedItem as string;
+        var names = _presets.Select(preset => preset.Name).ToList();
+
+        CmbPresets.ItemsSource = names;
+
+        if (!string.IsNullOrEmpty(selected) && names.Contains(selected, StringComparer.OrdinalIgnoreCase))
+            CmbPresets.SelectedItem = names.First(item => string.Equals(item, selected, StringComparison.OrdinalIgnoreCase));
+        else if (names.Count > 0)
+            CmbPresets.SelectedIndex = 0;
+
+        BtnConflicts.Content = _conflicts.Count > 0
+            ? Loc.F("冲突 / 优先级（{0}）", _conflicts.Count)
+            : Loc.T("优先级设置");
     }
 
     /// <summary>按当前关键词就地过滤两个列表（不重新读目录）。</summary>
@@ -254,10 +337,28 @@ public partial class PagePackages : LauncherPage
             ? Loc.F("没有名称包含「{0}」的包。", _filter)
             : Loc.T("这个分类下还没有可用的包");
 
+        var current = InstanceManager.Current;
+        var isolated = current is { IsolationEnabled: true };
+
         var installed = _installedNames
             .Where(Matches)
-            .Select(name => new InstalledRowItem(name,
-                _entries.FirstOrDefault(entry => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))))
+            .Select(name =>
+            {
+                var entry = _entries.FirstOrDefault(item =>
+                    string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+                PackageLayer? layer = null;
+
+                if (isolated)
+                {
+                    layer = _layers.FirstOrDefault(item =>
+                                string.Equals(item.PackageName, name, StringComparison.OrdinalIgnoreCase))
+                            ?? _layers.FirstOrDefault(item =>
+                                string.Equals(Path.GetFileNameWithoutExtension(item.PackageName), name,
+                                    StringComparison.OrdinalIgnoreCase));
+                }
+
+                return new InstalledRowItem(name, entry, layer);
+            })
             .ToList();
 
         PanInstalled.ItemsSource = installed;
@@ -284,8 +385,512 @@ public partial class PagePackages : LauncherPage
 
     private void OnRefreshClick(object sender, RoutedEventArgs e) => _ = RefreshAsync();
 
+    // ————— 包组合方案 / 冲突与优先级 —————
+
+    private async void OnApplyPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { IsEnabled: false }) return;
+
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var name = CmbPresets.SelectedItem as string;
+        var preset = _presets.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        if (preset is null)
+        {
+            ShowNotice(Loc.T("请先在下拉框里选择一个方案。"), true);
+            return;
+        }
+
+        var owner = Window.GetWindow(this);
+        var progress = ProgressWindow.Open(owner, Loc.T("应用方案"), Loc.F("正在应用方案「{0}」…", preset.Name));
+        PresetApplyOutcome outcome;
+
+        try
+        {
+            outcome = await Task.Run(() => PackagePresetService.Apply(instance, preset, progress.Sample, progress.Token));
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Log.Error(Loc.F("应用包组合方案失败：{0}", preset.Name), ex);
+            ShowNotice(Loc.F("应用方案失败：{0}", ex.Message), true);
+            return;
+        }
+
+        progress.Finish();
+        ShowNotice(outcome.Message, !outcome.Success);
+        Notify(outcome.Message, Loc.T("包组合方案"), outcome.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        await RefreshAsync();
+    }
+
+    private async void OnSavePresetClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var owner = Window.GetWindow(this);
+        var initial = CmbPresets.SelectedItem as string ?? string.Empty;
+
+        var name = TextInputWindow.Ask(owner, Loc.T("保存包组合方案"),
+            Loc.T("给当前启用的包状态起个名字。之后选择这个方案就能一键切换相同的启用组合（同名会覆盖）。"),
+            initialValue: initial,
+            hint: Loc.T("方案只记录每个包是启用还是禁用，不复制包文件。"),
+            validate: value =>
+            {
+                if (value.Trim().Length == 0) return Loc.T("方案名称不能为空。");
+                if (value.Trim().Length > 40) return Loc.T("方案名称最多 40 个字符。");
+                return null;
+            });
+
+        if (name is null) return;
+
+        var (ok, message) = PackagePresetService.SaveCurrent(instance, name);
+        ShowNotice(message, !ok);
+        if (!ok) Notify(message, Loc.T("保存包组合方案"), MessageBoxImage.Warning);
+
+        await RefreshAsync();
+
+        if (ok)
+        {
+            var items = (CmbPresets.ItemsSource as IEnumerable<string>)?.ToList() ?? [];
+            CmbPresets.SelectedItem = items.FirstOrDefault(item =>
+                string.Equals(item, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private async void OnDeletePresetClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var name = CmbPresets.SelectedItem as string;
+        if (string.IsNullOrWhiteSpace(name)) return;
+
+        var owner = Window.GetWindow(this);
+        var answer = ChoiceWindow.Ask(owner, Loc.T("删除包组合方案"),
+            Loc.F("删除方案「{0}」？", name),
+            Loc.T("只删除保存的方案，不会改变当前各包的启用状态。"),
+            new ChoiceOption(Loc.T("删除方案"), "delete", ButtonTone.Danger),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (answer != "delete") return;
+
+        var (ok, message) = PackagePresetService.Delete(instance, name);
+        ShowNotice(message, !ok);
+        if (!ok) Notify(message, Loc.T("删除包组合方案"), MessageBoxImage.Warning);
+
+        await RefreshAsync();
+    }
+
+    private async void OnShowConflictsClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        LayerPriorityWindow.Show(Window.GetWindow(this), instance);
+        await RefreshAsync();
+    }
+
+    // ————— 全部启用 / 全部禁用 —————
+
+    private async void OnEnableAllLayersClick(object sender, RoutedEventArgs e) => await ToggleAllLayersAsync(true);
+
+    private async void OnDisableAllLayersClick(object sender, RoutedEventArgs e) => await ToggleAllLayersAsync(false);
+
+    private async Task ToggleAllLayersAsync(bool enable)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var owner = Window.GetWindow(this);
+        var title = enable ? Loc.T("全部启用包") : Loc.T("全部禁用包");
+        var message = enable ? Loc.T("启用当前实例的全部包？") : Loc.T("禁用当前实例的全部包？");
+        var detail = enable
+            ? Loc.T("会按安装顺序逐个启用；多个包修改同一文件时仍由优先级最高的包生效。")
+            : Loc.T("禁用后这些包的改动不会对当前实例生效，可随时重新启用。");
+
+        var confirm = ChoiceWindow.Ask(owner, title, message, detail,
+            new ChoiceOption(enable ? Loc.T("全部启用") : Loc.T("全部禁用"), "go",
+                enable ? ButtonTone.Solid : ButtonTone.Danger),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (confirm != "go") return;
+
+        var progress = ProgressWindow.Open(owner, title, Loc.T("正在切换包状态…"));
+        PresetApplyOutcome outcome;
+
+        try
+        {
+            outcome = await Task.Run(() => PackagePresetService.SetAllLayers(instance, enable, progress.Sample, progress.Token));
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Log.Error(Loc.F("批量切换包状态失败：{0}", title), ex);
+            ShowNotice(Loc.F("操作失败：{0}", ex.Message), true);
+            return;
+        }
+
+        progress.Finish();
+        ShowNotice(outcome.Message, !outcome.Success);
+        Notify(outcome.Message, title, outcome.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        await RefreshAsync();
+    }
+
+    // ————— 方案导出 / 导入 —————
+
+    private async void OnExportPresetsClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var owner = Window.GetWindow(this);
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = Loc.T("导出方案"),
+            FileName = $"{instance.Name}_package_presets.json",
+            DefaultExt = ".json",
+            Filter = Loc.T("方案文件 (*.json)|*.json")
+        };
+
+        if (dialog.ShowDialog(owner) != true) return;
+
+        var (ok, message) = await Task.Run(() => PackagePresetService.ExportAll(instance, dialog.FileName));
+        ShowNotice(message, !ok);
+        Notify(message, Loc.T("导出方案"), ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    private async void OnImportPresetsClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var owner = Window.GetWindow(this);
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = Loc.T("导入方案"),
+            Filter = Loc.T("方案文件 (*.json)|*.json|所有文件 (*.*)|*.*"),
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog(owner) != true) return;
+
+        var confirm = ChoiceWindow.Ask(owner, Loc.T("导入方案"),
+            Loc.T("从 JSON 文件导入包组合方案？"),
+            Loc.T("同名方案会被文件里的版本覆盖；只导入方案，不会立即改变当前包的启用状态。"),
+            new ChoiceOption(Loc.T("导入"), "import", ButtonTone.Solid),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (confirm != "import") return;
+
+        (bool Success, int Imported, int Skipped, string Message) result;
+        try
+        {
+            result = await Task.Run(() => PackagePresetService.ImportAll(instance, dialog.FileName));
+        }
+        catch (Exception ex)
+        {
+            Log.Error(Loc.F("导入包组合方案失败：{0}", dialog.FileName), ex);
+            ShowNotice(Loc.F("导入包组合方案失败：{0}", ex.Message), true);
+            return;
+        }
+
+        ShowNotice(result.Message, !result.Success);
+        Notify(result.Message, Loc.T("导入方案"), result.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+
+        await RefreshAsync();
+    }
+
+    // ————— 方案分享码 —————
+
+    private void OnCopyPresetShareClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var owner = Window.GetWindow(this);
+        var name = CmbPresets.SelectedItem as string;
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            ShowNotice(Loc.T("请先在上面的下拉框里选择一个包组合方案。"), true);
+            return;
+        }
+
+        var preset = _presets.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        if (preset is null)
+        {
+            ShowNotice(Loc.F("找不到方案「{0}」。", name), true);
+            return;
+        }
+
+        var code = PackagePresetService.EncodeShare(preset);
+        ShareCodeWindow.Show(owner, Loc.T("包组合方案分享码"),
+            Loc.F("把下面的分享码发给对方，对方在包管理里点「导入分享码」粘贴即可导入方案「{0}」：", preset.Name),
+            code,
+            Loc.T("分享码只包含方案名称与启用清单，不包含包文件。"));
+    }
+
+    private async void OnImportPresetShareClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var owner = Window.GetWindow(this);
+
+        var text = ShareInputWindow.Ask(owner, Loc.T("导入包组合方案分享码"),
+            Loc.T("把对方发来的包组合方案分享码粘贴到下面："),
+            Loc.T("同名方案会被覆盖；只导入方案，不会立即改变当前包的启用状态。"),
+            raw => PackagePresetService.TryDecodeShare(raw, out _, out var error) ? error : null);
+
+        if (text is null) return;
+
+        if (!PackagePresetService.TryDecodeShare(text, out var preset, out var error) || preset is null)
+        {
+            ShowNotice(error, true);
+            ChoiceWindow.Warn(owner, Loc.T("导入方案"), error);
+            return;
+        }
+
+        var confirm = ChoiceWindow.Ask(owner, Loc.T("导入方案"),
+            Loc.F("导入包组合方案「{0}」？", preset.Name),
+            Loc.F("方案包含 {0} 个启用项。同名方案会被覆盖；只导入方案，不会立即改变当前包的启用状态。", preset.EnabledKeys.Count),
+            new ChoiceOption(Loc.T("导入"), "import", ButtonTone.Solid),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (confirm != "import") return;
+
+        (bool Success, int Imported, int Skipped, string Message) result;
+
+        try
+        {
+            result = await Task.Run(() => PackagePresetService.ImportShareCode(instance, text));
+        }
+        catch (Exception ex)
+        {
+            Log.Error(Loc.T("导入包组合方案分享码失败"), ex);
+            ShowNotice(Loc.F("导入包组合方案失败：{0}", ex.Message), true);
+            return;
+        }
+
+        ShowNotice(result.Message, !result.Success);
+        Notify(result.Message, Loc.T("导入方案"), result.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+
+        await RefreshAsync();
+    }
+
+    // ————— 拖拽 / 批量导入 —————
+
+    private void OnPageDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void OnPageDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
+
+        await ImportFilesAsync(paths);
+    }
+
+    private async Task ImportFilesAsync(IEnumerable<string> paths)
+    {
+        var owner = Window.GetWindow(this);
+        var fallbackType = _type;
+        var resolved = new List<(string Path, PackageType Type)>();
+
+        foreach (var raw in paths)
+        {
+            if (!File.Exists(raw)) continue;
+
+            var type = ResolveImportType(raw, fallbackType);
+            resolved.Add((raw, type));
+        }
+
+        if (resolved.Count == 0)
+        {
+            Notify(Loc.T("没有找到可导入的包文件。"), Loc.T("导入包"), MessageBoxImage.Warning);
+            return;
+        }
+
+        // 一次性确认同名覆盖，避免每个文件都弹一次
+        var conflicts = resolved
+            .Where(item => File.Exists(Path.Combine(PackageTypes.DirectoryOf(item.Type), Path.GetFileName(item.Path))))
+            .Select(item => item.Path)
+            .ToList();
+
+        var overwrite = false;
+
+        if (conflicts.Count > 0)
+        {
+            var sample = string.Join("\n", conflicts.Take(8).Select(Path.GetFileName));
+            if (conflicts.Count > 8) sample += Loc.F("\n… 另外 {0} 个", conflicts.Count - 8);
+
+            var choice = ChoiceWindow.Ask(owner, Loc.T("包目录已存在同名文件"),
+                Loc.F("有 {0} 个同名文件已经在包目录里：", conflicts.Count),
+                sample + "\n\n" + Loc.T("覆盖会替换包目录里的同名文件；不覆盖则跳过这些文件。"),
+                new ChoiceOption(Loc.T("覆盖同名"), "overwrite", ButtonTone.Danger),
+                new ChoiceOption(Loc.T("跳过同名"), "skip"),
+                new ChoiceOption(Loc.T("取消"), "cancel"));
+
+            if (choice is null || choice == "cancel") return;
+            overwrite = choice == "overwrite";
+        }
+
+        var progress = ProgressWindow.Open(owner, Loc.T("导入包"),
+            Loc.F("正在导入 {0} 个包…", resolved.Count), indeterminate: true, canCancel: false);
+
+        int imported = 0, skipped = 0, failed = 0;
+        var failures = new List<string>();
+
+        try
+        {
+            var results = await Task.Run(() =>
+            {
+                var list = new List<(string Name, bool Ok, string Message)>();
+
+                foreach (var (path, type) in resolved)
+                {
+                    var target = Path.Combine(PackageTypes.DirectoryOf(type), Path.GetFileName(path));
+
+                    if (File.Exists(target) && !overwrite)
+                    {
+                        list.Add((Path.GetFileName(path), false, "skip"));
+                        continue;
+                    }
+
+                    var ok = PackageLibrary.Import(type, path, overwrite: true, out var message);
+                    list.Add((Path.GetFileName(path), ok, message));
+                }
+
+                return list;
+            });
+
+            foreach (var result in results)
+            {
+                if (result.Ok) imported++;
+                else if (result.Message == "skip") skipped++;
+                else
+                {
+                    failed++;
+                    failures.Add(Loc.F("{0}：{1}", result.Name, result.Message));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Log.Error(Loc.T("批量导入包失败"), ex);
+            Notify(Loc.F("导入包失败：{0}", ex.Message), Loc.T("导入包"), MessageBoxImage.Warning);
+            return;
+        }
+
+        progress.Finish();
+
+        var summary = Loc.F("已导入 {0} 个包", imported);
+        if (skipped > 0) summary += Loc.F("，跳过 {0} 个同名", skipped);
+        if (failed > 0) summary += Loc.F("，失败 {0} 个", failed);
+        if (failures.Count > 0) summary += "\n" + string.Join("\n", failures.Take(5));
+
+        ShowNotice(summary, failed > 0);
+        if (failed > 0 || imported == 0) Notify(summary, Loc.T("导入包"), MessageBoxImage.Warning);
+
+        await RefreshAsync();
+    }
+
+    private static PackageType ResolveImportType(string file, PackageType fallback)
+    {
+        var extension = Path.GetExtension(file);
+
+        if (!string.IsNullOrEmpty(extension) && PackageTypes.IsArchiveExtension(extension))
+        {
+            // 压缩包看不出分类，按当前所在分类导入；地图压缩包仍可由用户切到地图页再拖
+            return fallback;
+        }
+
+        var matches = PackageTypes.All
+            .Where(type => PackageTypes.Of(type).Extensions
+                .Any(item => string.Equals(item, extension, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        if (matches.Contains(fallback)) return fallback;
+        return matches.Count > 0 ? matches[0] : fallback;
+    }
+
+    // ————— 包层：启用 / 禁用 / 改动文件 —————
+    private async void OnToggleLayerClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: InstalledRowItem row } || row.Layer is null) return;
+
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var owner = Window.GetWindow(this);
+        var type = _type;
+        var layerName = row.Layer.PackageName;
+        var enable = !row.IsEnabled;
+        var action = enable ? Loc.T("启用包") : Loc.T("禁用包");
+
+        var progress = ProgressWindow.Open(owner, action,
+            enable ? Loc.F("正在启用「{0}」…", row.Name) : Loc.F("正在禁用「{0}」…", row.Name));
+
+        LayerToggleOutcome outcome;
+
+        try
+        {
+            outcome = await Task.Run(() =>
+                PackageLayerService.SetEnabled(instance, type, layerName, enable, progress.Sample, progress.Token));
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Log.Error(Loc.F("切换包层状态失败：{0}", row.Name), ex);
+            ShowNotice(Loc.F("切换包状态失败：{0}", ex.Message), true);
+            return;
+        }
+
+        progress.Finish();
+
+        ShowNotice(outcome.Message, !outcome.Success);
+        Notify(outcome.Message, action, outcome.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+
+        await RefreshAsync();
+    }
+
+    private async void OnShowLayerFilesClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: InstalledRowItem row } || row.Layer is null) return;
+
+        var instance = InstanceManager.Current;
+        if (instance is null || !instance.IsolationEnabled) return;
+
+        var layer = row.Layer;
+        IReadOnlyList<LayerChange> changes;
+
+        try
+        {
+            // 改动清单要逐个文件检查原版是否存在，包文件多时放后台，避免点一下卡住界面
+            changes = await Task.Run(() => PackageLayerService.ListChanges(instance, layer));
+        }
+        catch (Exception ex)
+        {
+            ShowNotice(Loc.F("读取包改动文件失败：{0}", ex.Message), true);
+            return;
+        }
+
+        LayerFilesWindow.Show(Window.GetWindow(this), layer, changes);
+    }
+
     private void OnManageInstanceClick(object sender, RoutedEventArgs e)
-        => (Window.GetWindow(this) as MainWindow)?.SwitchToPage(NavPages.Instances);
+        => (Window.GetWindow(this) as MainWindow)?.OpenInstanceManager(0);
 
     private void OnOpenPackageDirClick(object sender, RoutedEventArgs e)
     {
@@ -316,49 +921,13 @@ public partial class PagePackages : LauncherPage
             Title = Loc.F("导入{0}包", PackageTypes.Of(type).DisplayName),
             Filter = Loc.F("允许的包文件 ({0})|{1}|所有文件 (*.*)|*.*", pattern, pattern),
             CheckFileExists = true,
-            Multiselect = false
+            Multiselect = true
         };
 
         var confirmed = owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
         if (confirmed != true) return;
 
-        var source = dialog.FileName;
-        var target = Path.Combine(PackageTypes.DirectoryOf(type), Path.GetFileName(source));
-        var overwrite = false;
-
-        if (File.Exists(target))
-        {
-            var choice = ChoiceWindow.Ask(owner, Loc.T("包目录已存在同名文件"),
-                Loc.F("包目录里已有：\n{0}", target),
-                Loc.T("覆盖会删除包目录里的同名文件后重新导入。"),
-                new ChoiceOption(Loc.T("覆盖"), "overwrite", ButtonTone.Danger),
-                new ChoiceOption(Loc.T("取消"), "cancel"));
-
-            if (choice != "overwrite") return;
-            overwrite = true;
-        }
-
-        // 单文件复制无法中断，因此不给取消按钮
-        var progress = ProgressWindow.Open(owner, Loc.T("导入包"), Loc.F("正在导入「{0}」…", Path.GetFileName(source)),
-            indeterminate: true, canCancel: false);
-
-        try
-        {
-            var message = string.Empty;
-            var ok = await Task.Run(() => PackageLibrary.Import(type, source, overwrite, out message));
-
-            progress.Finish();
-            ShowNotice(message, !ok);
-
-            if (!ok) Notify(message, Loc.T("导入包"), MessageBoxImage.Warning);
-            else await RefreshAsync();
-        }
-        catch (Exception ex)
-        {
-            progress.Finish();
-            Log.Error(Loc.F("导入包失败：{0}", source), ex);
-            ShowNotice(Loc.F("导入失败：{0}", ex.Message), true);
-        }
+        await ImportFilesAsync(dialog.FileNames);
     }
 
     private void OnRemovePackageClick(object sender, RoutedEventArgs e)
@@ -389,6 +958,37 @@ public partial class PagePackages : LauncherPage
     }
 
     // ————— 安装 —————
+
+    /// <summary>只读预览包内容：不安装、不写盘，只列出会落进游戏目录的文件。</summary>
+    private async void OnPreviewPackageClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: AvailableRowItem row }) return;
+
+        var instance = InstanceManager.Current;
+        if (instance is null)
+        {
+            ShowNotice(Loc.T("请先在「游戏实例」或「实例管理」里创建并选择一个实例。"), true);
+            return;
+        }
+
+        var type = _type;
+        var owner = Window.GetWindow(this);
+
+        PackagePreview preview;
+        try
+        {
+            preview = await Task.Run(() => PackageInstaller.Preview(instance, type, row.Entry.Name));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(Loc.F("生成安装预览失败：{0}（{1}）", row.Entry.Name, ex.Message));
+            preview = new PackagePreview(row.Entry.Name, string.Empty, 0, 0, [],
+                Loc.F("生成安装预览失败：{0}", ex.Message));
+        }
+
+        PackagePreviewWindow.Show(owner, preview);
+    }
+
     private async void OnInstallClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: AvailableRowItem row }) return;
@@ -579,6 +1179,45 @@ public partial class PagePackages : LauncherPage
         var type = _type;
         var name = row.Name;
 
+        // 隔离实例上的包走包层卸载：先禁用并还原它改过的文件，再清理记录
+        if (instance.IsolationEnabled && row.HasLayer)
+        {
+            var layerMessage = Loc.T("卸载后，该包将不再对当前实例生效，并从「已安装」列表中移出，之后可重新安装。");
+
+            var answer = ChoiceWindow.Ask(owner, Loc.T("卸载包"),
+                Loc.F("卸载「{0}」（{1}包）", name, PackageTypes.Of(type).DisplayName), layerMessage,
+                new ChoiceOption(Loc.T("卸载"), "uninstall", ButtonTone.Danger),
+                new ChoiceOption(Loc.T("取消"), "cancel"));
+
+            if (answer != "uninstall") return;
+
+            var layerProgress = ProgressWindow.Open(owner, Loc.T("卸载包"), Loc.F("正在卸载「{0}」…", name));
+
+            LayerToggleOutcome layerOutcome;
+
+            try
+            {
+                layerOutcome = await Task.Run(() =>
+                    PackageLayerService.Uninstall(instance, type, name, layerProgress.Sample, layerProgress.Token));
+            }
+            catch (Exception ex)
+            {
+                layerProgress.Finish();
+                Log.Error(Loc.F("卸载包层失败：{0}", name), ex);
+                ShowNotice(Loc.F("卸载包失败：{0}", ex.Message), true);
+                return;
+            }
+
+            layerProgress.Finish();
+
+            ShowNotice(layerOutcome.Message, !layerOutcome.Success);
+            Notify(layerOutcome.Message, Loc.T("卸载"),
+                layerOutcome.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+
+            await RefreshAsync();
+            return;
+        }
+
         // 单个 .map 文件不需要原版备份；其余包优先按记录选择性卸载，没有记录时只能全量恢复
         var mapFileOnly = type == PackageType.Map && !PackageTypes.IsArchiveExtension(Path.GetExtension(name));
         var hasRecord = HasInstallRecord(instance, type, name);
@@ -695,6 +1334,7 @@ public partial class PagePackages : LauncherPage
                     instance.ClearInstalled();
                     InstanceStore.Save(instance);
                     InstallRecordStore.DeleteAll(instance);
+                    PackageLayerService.Reset(instance);
 
                     message += Loc.F("\n\n已清空实例「{0}」的已安装记录。", instance.Name);
                 }

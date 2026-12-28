@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -725,15 +726,23 @@ public static class ArchiveExtractor
         Action<int> onChunk, CancellationToken token)
     {
         var size = expectedBytes > 0 && expectedBytes < BufferSize ? (int)expectedBytes : BufferSize;
-        var buffer = new byte[size];
+        var length = Math.Max(4096, size);
+        var buffer = ArrayPool<byte>.Shared.Rent(length);
 
-        int read;
-        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        try
         {
-            token.ThrowIfCancellationRequested();
+            int read;
+            while ((read = source.Read(buffer, 0, length)) > 0)
+            {
+                token.ThrowIfCancellationRequested();
 
-            destination.Write(buffer, 0, read);
-            onChunk(read);
+                destination.Write(buffer, 0, read);
+                onChunk(read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

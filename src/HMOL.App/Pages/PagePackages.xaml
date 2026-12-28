@@ -8,8 +8,12 @@
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
     </c:LauncherPage.Resources>
 
-    <Grid Margin="24,20,24,16">
+    <Grid Margin="24,20,24,16"
+          AllowDrop="True"
+          DragOver="OnPageDragOver"
+          Drop="OnPageDrop">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -20,7 +24,6 @@
         <c:PageHeader x:Name="HeaderPackages"
                       Grid.Row="0"
                       Title="{loc:T '包管理'}"
-                      Subtitle="{loc:T '导入、安装、卸载与移除游戏包（INI / 地图 / 任务 / 插件）'}"
                       Icon="lucide/package">
             <StackPanel Orientation="Horizontal">
                 <c:OutlineButton Content="{loc:T '导入包'}"
@@ -192,8 +195,116 @@
                        TextWrapping="Wrap" />
         </StackPanel>
 
+        <!-- 隔离实例的包组合方案与冲突 / 优先级 -->
+        <Border x:Name="PanLayerTools"
+                Grid.Row="3"
+                Margin="0,10,0,0"
+                Padding="12,8"
+                Background="{DynamicResource Surface.Sunken}"
+                CornerRadius="{DynamicResource Radius.Item}"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock VerticalAlignment="Center"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '包组合方案'}" />
+                    <ComboBox x:Name="CmbPresets"
+                              Width="150"
+                              Height="30"
+                              Margin="10,0,0,0"
+                              VerticalContentAlignment="Center"
+                              Foreground="{DynamicResource Text.Primary}"
+                              ToolTip="{loc:T '选择保存过的包启用状态组合'}" />
+                    <c:OutlineButton Margin="8,0,0,0"
+                                     Padding="12,4"
+                                     Content="{loc:T '应用'}"
+                                     FontSize="12"
+                                     Tone="Solid"
+                                     Click="OnApplyPresetClick" />
+                    <c:OutlineButton Margin="6,0,0,0"
+                                     Padding="12,4"
+                                     Content="{loc:T '保存当前…'}"
+                                     FontSize="12"
+                                     Click="OnSavePresetClick" />
+                    <c:OutlineButton Margin="6,0,0,0"
+                                     Padding="12,4"
+                                     Content="{loc:T '删除方案'}"
+                                     FontSize="12"
+                                     Tone="Plain"
+                                     Click="OnDeletePresetClick" />
+                </StackPanel>
+
+                <c:OutlineButton x:Name="BtnConflicts"
+                                 Grid.Row="0"
+                                 Grid.Column="2"
+                                 HorizontalAlignment="Right"
+                                 VerticalAlignment="Center"
+                                 Padding="12,4"
+                                 Content="{loc:T '优先级设置'}"
+                                 FontSize="12"
+                                 Click="OnShowConflictsClick" />
+
+                <WrapPanel Grid.Row="1"
+                           Grid.ColumnSpan="3"
+                           Margin="0,8,0,0"
+                           Orientation="Horizontal">
+                    <c:OutlineButton Padding="12,4"
+                                     Content="{loc:T '全部启用'}"
+                                     FontSize="12"
+                                     Click="OnEnableAllLayersClick" />
+                    <c:OutlineButton Margin="6,0,0,0"
+                                     Padding="12,4"
+                                     Content="{loc:T '全部禁用'}"
+                                     FontSize="12"
+                                     Tone="Plain"
+                                     Click="OnDisableAllLayersClick" />
+                    <c:OutlineButton Margin="6,0,0,0"
+                                     Padding="12,4"
+                                     Content="{loc:T '导出方案'}"
+                                     FontSize="12"
+                                     Tone="Plain"
+                                     Click="OnExportPresetsClick" />
+                    <c:OutlineButton Margin="6,0,0,0"
+                                     Padding="12,4"
+                                     Content="{loc:T '导入方案'}"
+                                     FontSize="12"
+                                     Tone="Plain"
+                                     Click="OnImportPresetsClick" />
+                    <c:OutlineButton Margin="6,0,0,0"
+                                     Padding="12,4"
+                                     Content="{loc:T '复制方案分享码'}"
+                                     FontSize="12"
+                                     Tone="Plain"
+                                     Click="OnCopyPresetShareClick" />
+                    <c:OutlineButton Margin="6,0,0,0"
+                                     Padding="12,4"
+                                     Content="{loc:T '导入分享码'}"
+                                     FontSize="12"
+                                     Tone="Plain"
+                                     Click="OnImportPresetShareClick" />
+                    <TextBlock Margin="10,0,0,0"
+                               VerticalAlignment="Center"
+                               FontSize="11"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               Text="{loc:T '一次性切换当前实例的全部包；多个包装了同一文件时仍按优先级生效。'}" />
+                </WrapPanel>
+            </Grid>
+        </Border>
+
         <!-- 可用包 / 已安装 -->
-        <Grid Grid.Row="3" Margin="0,12,0,0">
+        <Grid Grid.Row="4" Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.2*" />
                 <ColumnDefinition Width="14" />
@@ -235,19 +346,18 @@
                                                            Text="{Binding Detail}" />
                                             </StackPanel>
 
-                                            <TextBlock Grid.Column="1"
-                                                       Margin="0,0,8,0"
-                                                       VerticalAlignment="Center"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource Status.Success}"
-                                                       Text="{loc:T '已安装'}"
-                                                       Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}" />
-
                                             <StackPanel Grid.Column="2"
                                                         VerticalAlignment="Center"
                                                         Orientation="Horizontal">
-                                                <c:OutlineButton Padding="12,4"
-                                                                 Content="{loc:T '安装'}"
+                                                <c:OutlineButton Padding="10,4"
+                                                                 Content="{loc:T '预览'}"
+                                                                 FontSize="12"
+                                                                 Tag="{Binding}"
+                                                                 Tone="Plain"
+                                                                 Click="OnPreviewPackageClick" />
+                                                <c:OutlineButton Margin="6,0,0,0"
+                                                                 Padding="12,4"
+                                                                 Content="{Binding InstallText}"
                                                                  FontSize="12"
                                                                  Tag="{Binding}"
                                                                  Tone="Solid"
@@ -326,12 +436,20 @@
                                             </Grid.ColumnDefinitions>
 
                                             <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                                <TextBlock FontSize="12.5"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource Text.Primary}"
-                                                           Text="{Binding Name}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           ToolTip="{Binding Name}" />
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock FontSize="12.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource Text.Primary}"
+                                                               Text="{Binding Name}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip="{Binding Name}" />
+                                                    <TextBlock Margin="6,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               FontSize="10.5"
+                                                               Foreground="{DynamicResource Text.Tertiary}"
+                                                               Text="{Binding StatusText}"
+                                                               Visibility="{Binding HasLayer, Converter={StaticResource BoolToVis}}" />
+                                                </StackPanel>
                                                 <TextBlock Margin="0,3,0,0"
                                                            FontSize="11"
                                                            Foreground="{DynamicResource Text.Tertiary}"
@@ -339,14 +457,34 @@
                                                            TextWrapping="Wrap" />
                                             </StackPanel>
 
-                                            <c:OutlineButton Grid.Column="1"
-                                                             Padding="12,4"
-                                                             VerticalAlignment="Center"
-                                                             Content="{loc:T '卸载'}"
-                                                             FontSize="12"
-                                                             Tag="{Binding}"
-                                                             Tone="Danger"
-                                                             Click="OnUninstallClick" />
+                                            <StackPanel Grid.Column="1"
+                                                        VerticalAlignment="Center"
+                                                        Orientation="Horizontal">
+                                                <c:OutlineButton Padding="14,5"
+                                                                 MinWidth="64"
+                                                                 Content="{Binding ToggleText}"
+                                                                 FontSize="12.5"
+                                                                 FontWeight="SemiBold"
+                                                                 Tag="{Binding}"
+                                                                 Tone="{Binding ToggleTone}"
+                                                                 Visibility="{Binding HasLayer, Converter={StaticResource BoolToVis}}"
+                                                                 Click="OnToggleLayerClick" />
+                                                <c:OutlineButton Margin="6,0,0,0"
+                                                                 Padding="10,4"
+                                                                 Content="{loc:T '改动'}"
+                                                                 FontSize="12"
+                                                                 Tag="{Binding}"
+                                                                 Tone="Plain"
+                                                                 Visibility="{Binding HasLayer, Converter={StaticResource BoolToVis}}"
+                                                                 Click="OnShowLayerFilesClick" />
+                                                <c:OutlineButton Margin="6,0,0,0"
+                                                                 Padding="10,4"
+                                                                 Content="{loc:T '卸载'}"
+                                                                 FontSize="12"
+                                                                 Tag="{Binding}"
+                                                                 Tone="Danger"
+                                                                 Click="OnUninstallClick" />
+                                            </StackPanel>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>

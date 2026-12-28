@@ -104,6 +104,28 @@ public static class PackageLibrary
         return null;
     }
 
+    /// <summary>
+    /// 按安装记录里的包名查找源文件：记录里压缩包名已去掉扩展名，
+    /// 这里同时匹配完整文件名与去扩展名后的名字。
+    /// </summary>
+    public static PackageEntry? FindByRecordName(PackageType type, string recordName)
+    {
+        if (string.IsNullOrWhiteSpace(recordName)) return null;
+
+        var direct = Find(type, recordName);
+        if (direct is not null) return direct;
+
+        foreach (var entry in List(type))
+        {
+            if (string.Equals(entry.Name, recordName, StringComparison.OrdinalIgnoreCase)) return entry;
+
+            var stem = Path.GetFileNameWithoutExtension(entry.Name);
+            if (string.Equals(stem, recordName, StringComparison.OrdinalIgnoreCase)) return entry;
+        }
+
+        return null;
+    }
+
     /// <summary>预览压缩包内的条目（对应旧版 _peek_package_contents）。</summary>
     public static IReadOnlyList<string> Peek(PackageType type, string packageName, int maxCount = 30)
     {

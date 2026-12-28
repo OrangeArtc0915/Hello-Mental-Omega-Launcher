@@ -88,6 +88,8 @@ public static class FestivalCalendar
         // ————— 公历节日与纪念日 —————
         GregorianFestival("new-year", "元旦", FestivalDecoration.Confetti,
             ["#F2C14E", "#4F6FD8", "#E8505B"], 1, 1, 1, 1),
+        GregorianFestival("valentine", "情人节", FestivalDecoration.Petal,
+            ["#F06292", "#F48FB1", "#FFD1DC"], 2, 14, 1, 1),
         GregorianFestival("womens-day", "妇女节", FestivalDecoration.Petal,
             ["#F08FB0", "#E85D8A", "#F7C1D4"], 3, 8, 1, 1),
         GregorianFestival("labor-day", "劳动节", FestivalDecoration.Confetti,
@@ -104,9 +106,15 @@ public static class FestivalCalendar
             ["#E8A0A8", "#F2C14E", "#D9A441"], 9, 10, 1, 1),
         GregorianFestival("national-day", "国庆节", FestivalDecoration.StarShower,
             ["#E53935", "#FFD166", "#F2B84B"], 10, 1, 0, 6),
+        GregorianFestival("halloween", "万圣节", FestivalDecoration.Leaf,
+            ["#F28C28", "#8E5BD9", "#3A2E2A"], 10, 31, 1, 1, density: 0.9),
         GregorianFestival("christmas", "圣诞节", FestivalDecoration.Snow,
             ["#F5F9FF", "#D64545", "#3E9E6B"], 12, 25, 1, 1)
     ];
+
+    /// <summary>指定公历日期正好是某个节日当天时返回节日名（只算当天，不含前后展示窗口）；没有返回 null。</summary>
+    public static string? FestivalNameOn(DateTime date)
+        => All.FirstOrDefault(festival => IsFestivalDay(festival.Rule, date.Date))?.Name;
 
     /// <summary>
     /// 判断指定日期是否处于某个节日的展示窗口内。没有命中返回 null。

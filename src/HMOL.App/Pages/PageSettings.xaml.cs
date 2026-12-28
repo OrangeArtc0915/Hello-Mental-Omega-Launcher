@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,13 +15,17 @@ using HMOL.App.Windows;
 using HMOL.App.Windows.Multiplayer;
 using HMOL.Core.App;
 using HMOL.Core.Appearance;
+using HMOL.Core.Backup;
+using HMOL.Core.Diagnostics;
 using HMOL.Core.Extensions;
+using HMOL.Core.Games;
 using HMOL.Core.Instances;
 using HMOL.Core.IO;
 using HMOL.Core.Layout;
 using HMOL.Core.Localization;
 using HMOL.Core.Logging;
 using HMOL.Core.Multiplayer;
+using HMOL.Core.Packages;
 using HMOL.Core.Updater;
 using HMOL.Core.Weather;
 
@@ -188,6 +193,42 @@ public sealed class WallpaperLibraryRow
 /// 联机设置（昵称与游戏内 HUD）、天气城市、常用网站、主页背景、背景音乐。
 /// 改动立即生效并自动保存。
 /// </summary>
+/// <summary>外观方案下拉框里的一项。</summary>
+public sealed class AppearanceSchemeOption
+{
+    public required AppearanceScheme Scheme { get; init; }
+
+    public string Display => $"{Scheme.Name}（{Scheme.SourceLabel}）";
+}
+
+/// <summary>设置搜索命中项。</summary>
+public sealed class SettingsSearchResult
+{
+    public required int Index { get; init; }
+
+    public required string Display { get; init; }
+}
+
+/// <summary>扫描本机游戏目录的一行结果。</summary>
+public sealed class GameScanRow
+{
+    public required GameInstallCandidate Candidate { get; init; }
+
+    public string Title => $"{GameKinds.DisplayName(Candidate.Kind)} · {Path.GetFileName(Candidate.Directory.TrimEnd('\\', '/'))}";
+
+    public string Directory => Candidate.Directory;
+}
+
+/// <summary>设置页里倒计时事件的一行。</summary>
+public sealed class CountdownSettingRow
+{
+    public required int Index { get; init; }
+
+    public required string Text { get; init; }
+
+    public required string DaysText { get; init; }
+}
+
 public partial class PageSettings : LauncherPage
 {
     /// <summary>本页动画：键统一带 <c>set:</c> 前缀，离开页面时一次收干净。</summary>
@@ -246,6 +287,7 @@ public partial class PageSettings : LauncherPage
 
         LabDataPath.Text = Paths.Data;
         LabExtensionsPath.Text = ExtensionStore.RootDirectory;
+        PanSettingsSearchResults.Visibility = Visibility.Collapsed;
 
         // 入场计划：页头 → 各设置卡（延迟到 200ms 封顶，整体在 500ms 内）
         _anim.Group(0, HeaderSettings);
@@ -265,13 +307,17 @@ public partial class PageSettings : LauncherPage
             CardAutoStart,
             CardGamePath,
             CardAbout,
-            CardAdvanced);
+            CardAdvanced,
+            CardPerformance);
 
         BuildAccentPresets();
         RefreshSelection();
         RefreshAppearance();
+        RefreshAppearanceSchemes();
+        RefreshAutoThemeSchedule();
         RefreshNickname();
         RefreshHudOpacity();
+        RefreshMultiplayerAntiCheat();
         RefreshHudToggle();
         RefreshSakuraPanel();
         RefreshWeatherCity();
@@ -292,6 +338,8 @@ public partial class PageSettings : LauncherPage
         BuildBackgroundPageList();
         RefreshExtensions();
         RefreshUpdate();
+        RefreshAdvanced();
+        RefreshPerformance();
 
         // 兜底：先只显示设置主页，避免任何路径下出现「所有卡片都可见」
         ShowHome();
@@ -306,14 +354,20 @@ public partial class PageSettings : LauncherPage
 
         // HUD 可能在别处（联机页 / 托盘 / HUD 自己的 × 按钮）被开关，这里跟着刷新按钮状态
         MultiplayerHub.StateChanged += OnHubStateChanged;
+
+        // 切换实例后，反作弊开关可能变成「已被实例锁定」，这里跟着刷新
+        InstanceStore.Changed += OnStoreChanged;
     }
 
     public override void OnEnter()
     {
         RefreshSelection();
         RefreshAppearance();
+        RefreshAppearanceSchemes();
+        RefreshAutoThemeSchedule();
         RefreshNickname();
         RefreshHudOpacity();
+        RefreshMultiplayerAntiCheat();
         RefreshHudToggle();
         RefreshSakuraPanel();
         RefreshWeatherCity();
@@ -331,6 +385,8 @@ public partial class PageSettings : LauncherPage
         // 扩展列表：只读一遍扩展目录（不执行任何扩展内容、不写盘）
         RefreshExtensions();
         RefreshUpdate();
+        RefreshAdvanced();
+        RefreshPerformance();
 
         // 首次进入时弹一次扩展模块的安全说明；排到本页入场动画之后再弹，别打断动效
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ShowExtensionNoticeOnce));
@@ -345,6 +401,8 @@ public partial class PageSettings : LauncherPage
         CommitWeatherCity();
         CommitExtraWidgets();
         CommitLook();
+        CommitAdvancedNumbers();
+        CommitAutoThemeTimes();
 
         _anim.Stop();
     }
@@ -354,6 +412,7 @@ public partial class PageSettings : LauncherPage
     {
         BgmPlayer.StateChanged -= OnBgmStateChanged;
         MultiplayerHub.StateChanged -= OnHubStateChanged;
+        InstanceStore.Changed -= OnStoreChanged;
 
         _anim.Stop();
     }
@@ -364,7 +423,7 @@ public partial class PageSettings : LauncherPage
     // ————— 分类卡片 —————
 
     /// <summary>设置分类数量。窗口侧栏的分类项、下面的卡片表都按这个数对齐。</summary>
-    private const int CategoryCount = 16;
+    private const int CategoryCount = 17;
 
     /// <summary>一个分类一张卡片，只给自检用。</summary>
     public override int SubViewCount => CategoryCount;
@@ -431,6 +490,7 @@ public partial class PageSettings : LauncherPage
         CardAbout,
         CardLanguage,
         CardAdvanced,
+        CardPerformance,
     ];
 
     /// <summary>设置主页里的快捷入口：跳到对应分类（展开分组与选中态交给窗口）。</summary>
@@ -459,6 +519,504 @@ public partial class PageSettings : LauncherPage
         AnimationEngine.Start($"set:switchSlide:{index}", 10, 0, 170, Ease.OutFluent, value => offset.Y = value);
     }
 
+    // ————— 高级：自动行为、清理与启动器维护 —————
+
+    private bool _advancedReady;
+
+    private void RefreshAdvanced()
+    {
+        if (ChkAutoBackupSaves is null) return;
+
+        _advancedReady = false;
+        var settings = SettingsStore.Current;
+
+        ChkAutoBackupSaves.IsChecked = settings.AutoBackupSavesOnLaunch;
+        ChkNotifyGameExit.IsChecked = settings.NotifyOnGameExit;
+        ChkGlobalHotkeys.IsChecked = settings.EnableGlobalHotkeys;
+        TxtSaveBackupKeep.Text = settings.SaveBackupKeepCount.ToString();
+        TxtLogRetentionDays.Text = settings.LogRetentionDays.ToString();
+
+        LabHotkeyShow.Text = NormalizeHotkeyDisplay(settings.HotkeyShowWindow, "Ctrl+Alt+H");
+        LabHotkeyGame.Text = NormalizeHotkeyDisplay(settings.HotkeyToggleGame, "Ctrl+Alt+G");
+
+        var backup = LauncherUpdater.RollbackBackupPath;
+        BtnRollbackLauncher.IsEnabled = backup is not null;
+        LabAdvancedInfo.Text = backup is not null
+            ? Loc.F("找到上一版本备份：{0}。回滚后启动器会退出并自动换成该版本。", Path.GetFileName(backup))
+            : Loc.T("当前没有可回滚的上一版本备份（完成一次启动器自动更新后会生成）。");
+
+        LabAdvancedInfo.SetResourceReference(TextBlock.ForegroundProperty, "Text.Tertiary");
+        _advancedReady = true;
+    }
+
+    /// <summary>高级页的操作结果统一写到卡片底部那行说明里，不额外弹窗打断。</summary>
+    private void ShowNotice(string message, bool error)
+    {
+        if (LabAdvancedInfo is null) return;
+
+        LabAdvancedInfo.Text = message;
+        LabAdvancedInfo.SetResourceReference(TextBlock.ForegroundProperty,
+            error ? "Status.Danger" : "Text.Secondary");
+    }
+
+    private void OnAdvancedCheckChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_advancedReady) return;
+
+        var settings = SettingsStore.Current;
+        settings.AutoBackupSavesOnLaunch = ChkAutoBackupSaves.IsChecked == true;
+        settings.NotifyOnGameExit = ChkNotifyGameExit.IsChecked == true;
+        settings.EnableGlobalHotkeys = ChkGlobalHotkeys.IsChecked == true;
+        SettingsStore.Save();
+
+        (Window.GetWindow(this) as MainWindow)?.RefreshGlobalHotkeys();
+    }
+
+    private static string NormalizeHotkeyDisplay(string? text, string fallback)
+        => HotkeyBinding.TryParse(text, out var binding, out _) ? binding!.Display
+            : HotkeyBinding.TryParse(fallback, out var back, out _) ? back!.Display : fallback;
+
+    private void OnHotkeyShowClick(object sender, RoutedEventArgs e) => EditHotkey(showWindow: true);
+
+    private void OnHotkeyGameClick(object sender, RoutedEventArgs e) => EditHotkey(showWindow: false);
+
+    /// <summary>录制新的全局快捷键并立即重新注册；两个动作不允许绑同一个组合。</summary>
+    private void EditHotkey(bool showWindow)
+    {
+        var owner = Window.GetWindow(this);
+        var settings = SettingsStore.Current;
+        var current = showWindow ? settings.HotkeyShowWindow : settings.HotkeyToggleGame;
+
+        var binding = HotkeyInputWindow.Ask(owner,
+            showWindow ? Loc.T("设置显示主窗口快捷键") : Loc.T("设置启动 / 停止游戏快捷键"),
+            showWindow ? Loc.T("按下新的「显示主窗口」快捷键组合：") : Loc.T("按下新的「启动 / 停止游戏」快捷键组合："),
+            Loc.T("需要至少包含 Ctrl / Alt / Shift / Win 中的一个修饰键，主按键支持字母、数字与 F1-F24。"),
+            NormalizeHotkeyDisplay(current, showWindow ? "Ctrl+Alt+H" : "Ctrl+Alt+G"));
+
+        if (binding is null) return;
+
+        var other = showWindow ? settings.HotkeyToggleGame : settings.HotkeyShowWindow;
+        var otherDisplay = NormalizeHotkeyDisplay(other, showWindow ? "Ctrl+Alt+G" : "Ctrl+Alt+H");
+
+        if (string.Equals(binding.Display, otherDisplay, StringComparison.OrdinalIgnoreCase))
+        {
+            ChoiceWindow.Warn(owner, Loc.T("快捷键冲突"), Loc.T("两个全局快捷键不能使用同一个组合，请换一个。"));
+            return;
+        }
+
+        if (showWindow) settings.HotkeyShowWindow = binding.Display;
+        else settings.HotkeyToggleGame = binding.Display;
+
+        SettingsStore.Save();
+        (owner as MainWindow)?.RefreshGlobalHotkeys();
+        RefreshAdvanced();
+
+        Log.Info(Loc.F("全局快捷键已更新：显示窗口 {0}，启动/停止游戏 {1}",
+            NormalizeHotkeyDisplay(settings.HotkeyShowWindow, "Ctrl+Alt+H"),
+            NormalizeHotkeyDisplay(settings.HotkeyToggleGame, "Ctrl+Alt+G")));
+    }
+
+    private void OnAdvancedNumberLostFocus(object sender, RoutedEventArgs e)
+    {
+        CommitAdvancedNumbers();
+        RefreshAdvanced();
+    }
+
+    /// <summary>落盘高级页的两个数字输入框；离开设置页时也补一次，避免没失焦就切走。</summary>
+    private bool CommitAdvancedNumbers()
+    {
+        if (!_advancedReady || TxtSaveBackupKeep is null || TxtLogRetentionDays is null) return false;
+
+        var settings = SettingsStore.Current;
+        var changed = false;
+
+        if (int.TryParse(TxtSaveBackupKeep.Text.Trim(), out var keep) && keep != settings.SaveBackupKeepCount)
+        {
+            settings.SaveBackupKeepCount = keep;
+            changed = true;
+        }
+
+        if (int.TryParse(TxtLogRetentionDays.Text.Trim(), out var days) && days != settings.LogRetentionDays)
+        {
+            settings.LogRetentionDays = days;
+            changed = true;
+        }
+
+        if (changed) SettingsStore.Save();
+        return changed;
+    }
+
+    private async void OnCleanLogsClick(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+        var days = SettingsStore.Current.LogRetentionDays;
+
+        var choice = ChoiceWindow.Ask(owner, Loc.T("清理旧日志"),
+            days > 0 ? Loc.F("清理超过 {0} 天的旧日志？", days) : Loc.T("清理全部旧日志？"),
+            Loc.T("当前正在写入的日志文件会保留，只清理历史日志。"),
+            new ChoiceOption(Loc.T("清理"), "clean", ButtonTone.Danger),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (choice != "clean") return;
+
+        var removed = await Task.Run(() => Log.Cleanup(days));
+        var message = removed > 0
+            ? Loc.F("已清理 {0} 份旧日志。", removed)
+            : Loc.T("没有需要清理的旧日志。");
+
+        ShowNotice(message, false);
+        Notify(message, Loc.T("清理旧日志"), MessageBoxImage.Information);
+    }
+
+    private async void OnCleanTempClick(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+
+        var choice = ChoiceWindow.Ask(owner, Loc.T("清理临时文件与缓存"),
+            Loc.T("清理启动器临时目录与缓存目录里的残留文件？"),
+            Loc.T("只清理启动器自己的 Temp 与 Cache 目录，不会动设置、存档、备份或游戏文件。"),
+            new ChoiceOption(Loc.T("清理"), "clean", ButtonTone.Danger),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (choice != "clean") return;
+
+        var progress = ProgressWindow.Open(owner, Loc.T("清理临时文件与缓存"), Loc.T("正在清理…"),
+            indeterminate: true, canCancel: false);
+
+        int files = 0;
+        long bytes = 0;
+
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                var count = CleanDirectory(Paths.Temp, out var size);
+                count += CleanDirectory(Paths.Cache, out var cacheSize);
+                return (count, size + cacheSize);
+            });
+
+            files = result.Item1;
+            bytes = result.Item2;
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Log.Warn(Loc.F("清理临时文件失败：{0}", ex.Message));
+            Notify(Loc.F("清理失败：{0}", ex.Message), Loc.T("清理临时文件与缓存"), MessageBoxImage.Warning);
+            return;
+        }
+
+        progress.Finish();
+
+        var message = Loc.F("已清理 {0} 个临时文件，释放 {1}。", files, BackupService.FormatSize(bytes));
+        ShowNotice(message, false);
+        Notify(message, Loc.T("清理临时文件与缓存"), MessageBoxImage.Information);
+    }
+
+    private static int CleanDirectory(string directory, out long bytes)
+    {
+        bytes = 0;
+        var count = 0;
+
+        try
+        {
+            if (!Directory.Exists(directory)) return 0;
+
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var size = new FileInfo(file).Length;
+                    File.Delete(file);
+                    count++;
+                    bytes += size;
+                }
+                catch
+                {
+                    // 正在被占用的文件跳过
+                }
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(directory))
+            {
+                try { Directory.Delete(sub, recursive: true); } catch { }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(Loc.F("清理目录失败：{0}（{1}）", directory, ex.Message));
+        }
+
+        return count;
+    }
+
+    private async void OnCleanObjectsClick(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+
+        var choice = ChoiceWindow.Ask(owner, Loc.T("清理无用对象库"),
+            Loc.T("清理隔离实例对象库里已经不再被任何包层引用的文件？"),
+            Loc.T("被当前包层引用的文件会保留；清理后下次启用包时可能需要重新读取包源文件。"),
+            new ChoiceOption(Loc.T("清理"), "clean", ButtonTone.Danger),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (choice != "clean") return;
+
+        var progress = ProgressWindow.Open(owner, Loc.T("清理无用对象库"), Loc.T("正在检查各实例对象库…"),
+            indeterminate: true, canCancel: false);
+
+        int count = 0;
+        long bytes = 0;
+
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                var totalCount = 0;
+                long totalBytes = 0;
+
+                foreach (var instance in InstanceManager.All)
+                {
+                    if (!instance.IsolationEnabled) continue;
+                    var (removed, freed) = PackageLayerService.CleanupOrphanObjects(instance);
+                    totalCount += removed;
+                    totalBytes += freed;
+                }
+
+                return (totalCount, totalBytes);
+            });
+
+            count = result.Item1;
+            bytes = result.Item2;
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Log.Warn(Loc.F("清理对象库失败：{0}", ex.Message));
+            Notify(Loc.F("清理失败：{0}", ex.Message), Loc.T("清理无用对象库"), MessageBoxImage.Warning);
+            return;
+        }
+
+        progress.Finish();
+
+        var message = count > 0
+            ? Loc.F("已清理 {0} 个无用对象文件，释放 {1}。", count, BackupService.FormatSize(bytes))
+            : Loc.T("没有发现无用的对象库文件。");
+
+        ShowNotice(message, false);
+        Notify(message, Loc.T("清理无用对象库"), MessageBoxImage.Information);
+    }
+
+    private void OnCleanStaleUpdateClick(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+
+        var choice = ChoiceWindow.Ask(owner, Loc.T("清理旧更新残留"),
+            Loc.T("清理启动器更新留下的临时文件与多余旧版本备份？"),
+            Loc.T("会保留最近一份旧版本备份，供「回滚到上一版本」使用。"),
+            new ChoiceOption(Loc.T("清理"), "clean"),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (choice != "clean") return;
+
+        LauncherUpdater.CleanupStaleFiles();
+        RefreshAdvanced();
+        Notify(Loc.T("已清理旧更新残留（保留最近一份回滚备份）。"), Loc.T("清理旧更新残留"),
+            MessageBoxImage.Information);
+    }
+
+    private async void OnAdvancedExportDiagnosticClick(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = Loc.T("导出诊断包"),
+            FileName = DiagnosticBundle.SuggestedFileName,
+            Filter = Loc.T("压缩包 (*.zip)|*.zip")
+        };
+
+        if (dialog.ShowDialog(owner) != true) return;
+
+        try
+        {
+            var (ok, message) = await Task.Run(() => DiagnosticBundle.Export(dialog.FileName));
+            ShowNotice(message, !ok);
+            if (!ok) Notify(message, Loc.T("导出诊断包"), MessageBoxImage.Warning);
+            else Notify(message, Loc.T("导出诊断包"), MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(Loc.T("导出诊断包失败"), ex);
+            Notify(Loc.F("导出诊断包失败：{0}", ex.Message), Loc.T("导出诊断包"), MessageBoxImage.Warning);
+        }
+    }
+
+    private void OnRollbackLauncherClick(object sender, RoutedEventArgs e)
+    {
+        if (!LauncherUpdater.HasRollbackBackup)
+        {
+            Notify(Loc.T("还没有可回滚的上一版本备份。"), Loc.T("回滚启动器"), MessageBoxImage.Information);
+            return;
+        }
+
+        var owner = Window.GetWindow(this);
+        var answer = ChoiceWindow.Ask(owner, Loc.T("回滚到上一版本"),
+            Loc.F("回滚到上一版本备份？\n{0}", LauncherUpdater.RollbackBackupPath ?? string.Empty),
+            Loc.T("启动器会退出，由替换脚本把当前程序换成上一版本并重新启动。设置、存档、备份与包库都不会丢失。"),
+            new ChoiceOption(Loc.T("回滚并重启"), "rollback", ButtonTone.Danger),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (answer != "rollback") return;
+
+        var (ok, message) = LauncherUpdater.TryStartRollback();
+
+        if (!ok)
+        {
+            Notify(message, Loc.T("回滚启动器"), MessageBoxImage.Warning);
+            return;
+        }
+
+        Notify(message, Loc.T("回滚启动器"), MessageBoxImage.Information);
+        Application.Current?.Shutdown();
+    }
+
+    private void Notify(string message, string title, MessageBoxImage icon)
+    {
+        ShowBarNotice(message, icon == MessageBoxImage.Warning || icon == MessageBoxImage.Error);
+    }
+
+    private void ShowBarNotice(string text, bool isError)
+    {
+        if (BarNotice is null) return;
+
+        LabNotice.Text = text;
+        BarNotice.Visibility = Visibility.Visible;
+        BarNotice.SetResourceReference(BackgroundProperty, isError ? "Status.DangerSoft" : "Accent.Faint");
+    }
+
+    private void OnDismissNoticeClick(object sender, RoutedEventArgs e)
+        => BarNotice.Visibility = Visibility.Collapsed;
+
+    // ————— 设置搜索 —————
+
+    private static readonly (int Index, string Title, string Keywords)[] SettingsSearchIndex =
+    [
+        (0, "外观", "主题 明暗 深色 浅色 跟随系统 强调色 颜色 字体 圆角 动效 速度 透明度 缩放 快捷主题 外观方案 自动切换 定时 背景色"),
+        (1, "主页设置", "主页 显示模式 简洁 默认 新闻 广告 节日 特效 问候 昵称 便签 时钟 音乐 小组件 待办 倒计时 系统状态 游戏数据 附加小组件"),
+        (2, "主页背景", "背景 壁纸 轮播 模糊 暗化 视差 图片 视频 动图 填充 每页独立"),
+        (3, "背景音乐", "音乐 歌曲 歌 播放 音量 循环 随机 曲目"),
+        (4, "界面布局", "布局 拖动 缩放 隐藏 导航 编辑器 恢复默认 方案"),
+        (5, "常用网站", "网站 链接 网址 常用网站"),
+        (6, "天气城市", "天气 城市 温度"),
+        (7, "扩展模块", "扩展 插件 清单 小组件 JSON"),
+        (8, "程序更新", "更新 线路 GitHub Gitee 自动检查 下载 多线程"),
+        (9, "联机设置", "联机 昵称 HUD 浮窗 透明度 联机昵称"),
+        (10, "窗口与音效", "窗口 标题 图标 音效 关闭 行为 最小化 托盘 启动后 恢复窗口 记住位置"),
+        (11, "开机自启", "自启 开机 启动"),
+        (12, "游戏路径", "游戏路径 扫描 目录 同文件夹多实例 向导"),
+        (13, "关于与存储", "关于 版本 数据目录 配置备份 恢复 存储"),
+        (14, "语言", "语言 English 中文 简体 跟随系统"),
+        (15, "高级", "高级 快捷键 热键 日志 清理 存档备份 诊断 回滚 通知 全局"),
+        (16, "性能", "性能 模式 帧率 fps 回收 内存 日志级别 动效 离屏")
+    ];
+
+    private void OnSettingsSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        if (PanSettingsSearchResults is null) return;
+
+        var query = TxtSettingsSearch.Text.Trim();
+
+        if (query.Length == 0)
+        {
+            PanSettingsSearchResults.ItemsSource = null;
+            PanSettingsSearchResults.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var results = SettingsSearchIndex
+            .Where(item => Loc.T(item.Title).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                           item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                           item.Keywords.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Select(item => new SettingsSearchResult
+            {
+                Index = item.Index,
+                Display = Loc.T(item.Title)
+            })
+            .ToList();
+
+        PanSettingsSearchResults.ItemsSource = results;
+        PanSettingsSearchResults.Visibility = results.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnSettingsSearchResultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: SettingsSearchResult result }) return;
+
+        TxtSettingsSearch.Text = string.Empty;
+        PanSettingsSearchResults.Visibility = Visibility.Collapsed;
+        (Window.GetWindow(this) as MainWindow)?.SelectSetupCategory(result.Index);
+    }
+
+    // ————— 扫描本机游戏目录 —————
+
+    private async void OnScanGamesClick(object sender, RoutedEventArgs e)
+    {
+        if (BtnScanGames is null || !BtnScanGames.IsEnabled) return;
+
+        BtnScanGames.IsEnabled = false;
+        LabScanStatus.Text = Loc.T("正在扫描本机磁盘…");
+        PanScanResults.ItemsSource = null;
+
+        IReadOnlyList<GameInstallCandidate> found;
+
+        try
+        {
+            found = await Task.Run(() => GameInstallScanner.Scan());
+        }
+        catch (Exception ex)
+        {
+            BtnScanGames.IsEnabled = true;
+            LabScanStatus.Text = Loc.F("扫描失败：{0}", ex.Message);
+            return;
+        }
+
+        BtnScanGames.IsEnabled = true;
+
+        var rows = found.Select(item => new GameScanRow { Candidate = item }).ToList();
+        PanScanResults.ItemsSource = rows;
+        LabScanStatus.Text = rows.Count == 0
+            ? Loc.T("未找到可用的游戏目录，可以手动在实例管理里添加。")
+            : Loc.F("找到 {0} 个候选目录，点「创建实例」即可添加。", rows.Count);
+    }
+
+    private void OnCreateFromScanClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: GameScanRow row }) return;
+
+        var owner = Window.GetWindow(this);
+        var candidate = row.Candidate;
+        var folderName = Path.GetFileName(candidate.Directory.TrimEnd('\\', '/'));
+        var baseName = string.IsNullOrWhiteSpace(folderName)
+            ? GameKinds.DisplayName(candidate.Kind)
+            : Loc.F("{0} {1}", GameKinds.DisplayName(candidate.Kind), folderName);
+
+        var name = baseName;
+        for (var i = 2; InstanceManager.All.Any(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)); i++)
+            name = $"{baseName} ({i})";
+
+        var result = InstanceManager.Add(name, candidate.Directory, string.Empty, candidate.Kind);
+
+        if (result.Success)
+        {
+            ChoiceWindow.Info(owner, Loc.T("创建实例"), Loc.F("已创建实例「{0}」。", name),
+                Loc.T("可到「实例管理 → 实例列表」继续编辑或直接启动。"));
+        }
+        else
+        {
+            ChoiceWindow.Warn(owner, Loc.T("创建实例"), result.Message);
+        }
+    }
+
     // ————— 首次运行向导 —————
 
     /// <summary>
@@ -477,6 +1035,7 @@ public partial class PageSettings : LauncherPage
         ThemeService.SetTheme(mode, ThemeService.Accent);
         SettingsStore.Save();
         RefreshSelection();
+        ThemeScheduleService.Refresh();
 
         Log.Info(Loc.F("主题模式已切换为 {0}", tag));
     }
@@ -558,8 +1117,272 @@ public partial class PageSettings : LauncherPage
         AccentTheme.RosePine => Loc.T("玫瑰松"),
         AccentTheme.Solarized => Loc.T("日晒"),
         AccentTheme.Sakura => Loc.T("樱霞"),
+        AccentTheme.Mint => Loc.T("薄荷"),
+        AccentTheme.Amber => Loc.T("琥珀"),
+        AccentTheme.Wine => Loc.T("酒红"),
         _ => Loc.T("默认")
     };
+
+    /// <summary>一键应用预设主题：明暗模式 + 强调色 + 圆角倍率。</summary>
+    private void OnThemePresetClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag }) return;
+
+        var (mode, accent, corner) = tag switch
+        {
+            "classic-dark" => (ThemeMode.Dark, AccentTheme.Default, 1.0),
+            "fresh-light" => (ThemeMode.Light, AccentTheme.Blue, 1.0),
+            "sakura-light" => (ThemeMode.Light, AccentTheme.Sakura, 1.15),
+            "geek-dark" => (ThemeMode.Dark, AccentTheme.TokyoNight, 0.85),
+            "amber-light" => (ThemeMode.Light, AccentTheme.Amber, 1.05),
+            "wine-dark" => (ThemeMode.Dark, AccentTheme.Wine, 1.0),
+            _ => (ThemeMode.System, AccentTheme.Default, 1.0)
+        };
+
+        ThemeService.SetTheme(mode, accent);
+        ThemeService.SetPresetAccent(accent);
+        SettingsStore.Current.CornerRadiusScale = corner;
+        SettingsStore.Save();
+
+        AppearanceService.Apply();
+        RefreshSelection();
+        RefreshAppearance();
+        ThemeScheduleService.Refresh();
+
+        Log.Info(Loc.F("已应用快捷主题 {0}（{1} / {2}）", tag, mode, accent));
+    }
+
+    // ————— 外观方案与定时明暗 —————
+
+    private List<AppearanceSchemeOption> _appearanceSchemeOptions = [];
+
+    private void RefreshAppearanceSchemes()
+    {
+        if (CmbAppearanceScheme is null) return;
+
+        var previousId = (CmbAppearanceScheme.SelectedItem as AppearanceSchemeOption)?.Scheme.Id;
+        var options = AppearanceSchemeStore.All()
+            .Select(scheme => new AppearanceSchemeOption { Scheme = scheme })
+            .ToList();
+
+        _appearanceSchemeOptions = options;
+        CmbAppearanceScheme.ItemsSource = options;
+        CmbAppearanceScheme.SelectedItem =
+            options.FirstOrDefault(option => string.Equals(option.Scheme.Id, previousId, StringComparison.OrdinalIgnoreCase))
+            ?? options.FirstOrDefault();
+    }
+
+    private AppearanceScheme? SelectedAppearanceScheme
+        => (CmbAppearanceScheme?.SelectedItem as AppearanceSchemeOption)?.Scheme;
+
+    private static string? ValidateAppearanceSchemeName(string value)
+    {
+        var name = (value ?? string.Empty).Trim();
+
+        if (name.Length == 0) return Loc.T("请填写方案名称。");
+        if (name.Length > 40) return Loc.T("方案名称不能超过 40 个字符。");
+
+        if (AppearanceSchemeStore.All().Any(scheme => string.Equals(scheme.Name, name, StringComparison.OrdinalIgnoreCase)))
+            return Loc.T("已有同名方案，请换一个名称。");
+
+        return null;
+    }
+
+    /// <summary>套用外观方案：设置字段 → 主题与字体圆角 → 窗口透明度缩放 → 刷新控件。</summary>
+    private void ApplyAppearanceScheme(AppearanceScheme scheme)
+    {
+        AppearanceSchemeStore.ApplyToSettings(scheme);
+
+        var hasCustomAccent = !string.IsNullOrWhiteSpace(scheme.CustomAccentColor) &&
+                              ThemeService.TryParseColor(scheme.CustomAccentColor, out _);
+        if (!hasCustomAccent) SettingsStore.Current.CustomAccentColor = string.Empty;
+
+        ThemeService.SetTheme(scheme.ThemeMode, scheme.Accent);
+        AppearanceService.Apply();
+        ThemeService.ApplySurfaceOpacity();
+        SettingsStore.Save();
+
+        ThemeScheduleService.Refresh();
+        ApplyAppearanceToWindow();
+        RefreshSelection();
+        RefreshAppearance();
+        RefreshAccentPicker();
+        RefreshAutoThemeSchedule();
+
+        Log.Info(Loc.F("已套用外观方案「{0}」", scheme.Name));
+    }
+
+    private void OnApplyAppearanceSchemeClick(object sender, RoutedEventArgs e)
+    {
+        var scheme = SelectedAppearanceScheme;
+        if (scheme is null) return;
+
+        ApplyAppearanceScheme(scheme);
+        ChoiceWindow.Info(Window.GetWindow(this), Loc.T("外观方案"), Loc.F("已套用外观方案「{0}」。", scheme.Name));
+    }
+
+    private void OnSaveAppearanceSchemeClick(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+        var name = TextInputWindow.Ask(owner, Loc.T("保存外观方案"),
+            Loc.T("为当前外观设置起一个方案名称："), string.Empty,
+            Loc.T("方案名称不能为空，也不能与现有方案重名。"), ValidateAppearanceSchemeName);
+
+        if (name is null) return;
+
+        var result = AppearanceSchemeStore.CaptureCurrent(name);
+
+        if (!result.Success)
+        {
+            ChoiceWindow.Warn(owner, Loc.T("保存外观方案"), result.Message);
+            return;
+        }
+
+        RefreshAppearanceSchemes();
+        if (result.Scheme is not null)
+        {
+            var options = CmbAppearanceScheme.ItemsSource as IEnumerable<AppearanceSchemeOption>;
+            CmbAppearanceScheme.SelectedItem = options?.FirstOrDefault(option =>
+                string.Equals(option.Scheme.Id, result.Scheme.Id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        ChoiceWindow.Info(owner, Loc.T("保存外观方案"), result.Message);
+    }
+
+    private void OnExportAppearanceSchemeClick(object sender, RoutedEventArgs e)
+    {
+        var scheme = SelectedAppearanceScheme;
+        if (scheme is null) return;
+
+        var owner = Window.GetWindow(this);
+        var dialog = new SaveFileDialog
+        {
+            Title = Loc.T("导出外观方案"),
+            FileName = $"{PathGuard.SanitizeFileName(scheme.Name)}_appearance.json",
+            DefaultExt = ".json",
+            Filter = Loc.T("方案文件 (*.json)|*.json")
+        };
+
+        if (dialog.ShowDialog(owner) != true) return;
+
+        var (ok, message) = AppearanceSchemeStore.Export(scheme, dialog.FileName);
+        if (ok) ChoiceWindow.Info(owner, Loc.T("导出外观方案"), message);
+        else ChoiceWindow.Warn(owner, Loc.T("导出外观方案"), message);
+    }
+
+    private void OnImportAppearanceSchemeClick(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+        var dialog = new OpenFileDialog
+        {
+            Title = Loc.T("导入外观方案"),
+            Filter = Loc.T("方案文件 (*.json)|*.json|所有文件 (*.*)|*.*"),
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog(owner) != true) return;
+
+        var result = AppearanceSchemeStore.Import(dialog.FileName);
+
+        if (!result.Success)
+        {
+            ChoiceWindow.Warn(owner, Loc.T("导入外观方案"), result.Message);
+            return;
+        }
+
+        RefreshAppearanceSchemes();
+        if (result.Scheme is not null && CmbAppearanceScheme?.ItemsSource is IEnumerable<AppearanceSchemeOption> options)
+        {
+            CmbAppearanceScheme.SelectedItem = options.FirstOrDefault(option =>
+                string.Equals(option.Scheme.Id, result.Scheme.Id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        ChoiceWindow.Info(owner, Loc.T("导入外观方案"), result.Message);
+    }
+
+    private void OnDeleteAppearanceSchemeClick(object sender, RoutedEventArgs e)
+    {
+        var scheme = SelectedAppearanceScheme;
+        if (scheme is null) return;
+
+        var owner = Window.GetWindow(this);
+        if (scheme.BuiltIn)
+        {
+            ChoiceWindow.Warn(owner, Loc.T("删除外观方案"), Loc.T("内置方案不能删除。"));
+            return;
+        }
+
+        var confirm = ChoiceWindow.Ask(owner, Loc.T("删除外观方案"),
+            Loc.F("删除自定义外观方案「{0}」？", scheme.Name),
+            Loc.T("只删除方案本身，不会改变当前正在使用的外观设置。"),
+            new ChoiceOption(Loc.T("删除"), "delete", ButtonTone.Danger),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (confirm != "delete") return;
+
+        var (ok, message) = AppearanceSchemeStore.Delete(scheme.Id);
+        if (!ok)
+        {
+            ChoiceWindow.Warn(owner, Loc.T("删除外观方案"), message);
+            return;
+        }
+
+        RefreshAppearanceSchemes();
+    }
+
+    // ————— 按时间自动切换明暗 —————
+
+    private void RefreshAutoThemeSchedule()
+    {
+        if (BtnAutoThemeSchedule is null) return;
+
+        var settings = SettingsStore.Current;
+
+        BtnAutoThemeSchedule.Content = settings.AutoThemeScheduleEnabled
+            ? Loc.T("自动切换：已开启")
+            : Loc.T("自动切换：已关闭");
+        BtnAutoThemeSchedule.Tone = settings.AutoThemeScheduleEnabled ? ButtonTone.Solid : ButtonTone.Outline;
+
+        TxtAutoThemeDayStart.Text = ThemeSchedule.NormalizeTime(settings.AutoThemeDayStart, ThemeSchedule.DefaultDayStart);
+        TxtAutoThemeNightStart.Text = ThemeSchedule.NormalizeTime(settings.AutoThemeNightStart, ThemeSchedule.DefaultNightStart);
+    }
+
+    private void OnAutoThemeScheduleClick(object sender, RoutedEventArgs e)
+    {
+        var settings = SettingsStore.Current;
+        settings.AutoThemeScheduleEnabled = !settings.AutoThemeScheduleEnabled;
+        SettingsStore.Save();
+
+        RefreshAutoThemeSchedule();
+        ThemeScheduleService.Refresh();
+
+        Log.Info(settings.AutoThemeScheduleEnabled ? Loc.T("已开启按时间自动切换明暗主题") : Loc.T("已关闭按时间自动切换明暗主题"));
+    }
+
+    private void OnAutoThemeTimeLostFocus(object sender, RoutedEventArgs e) => CommitAutoThemeTimes();
+
+    /// <summary>落盘自动明暗的两个时间输入框；非法输入会退回当前生效值。</summary>
+    private void CommitAutoThemeTimes()
+    {
+        if (TxtAutoThemeDayStart is null || TxtAutoThemeNightStart is null) return;
+
+        var settings = SettingsStore.Current;
+        var day = ThemeSchedule.NormalizeTime(TxtAutoThemeDayStart.Text, settings.AutoThemeDayStart);
+        var night = ThemeSchedule.NormalizeTime(TxtAutoThemeNightStart.Text, settings.AutoThemeNightStart);
+
+        if (!string.Equals(day, settings.AutoThemeDayStart, StringComparison.Ordinal) ||
+            !string.Equals(night, settings.AutoThemeNightStart, StringComparison.Ordinal))
+        {
+            settings.AutoThemeDayStart = day;
+            settings.AutoThemeNightStart = night;
+            SettingsStore.Save();
+            ThemeScheduleService.Refresh();
+        }
+
+        if (TxtAutoThemeDayStart.Text != day) TxtAutoThemeDayStart.Text = day;
+        if (TxtAutoThemeNightStart.Text != night) TxtAutoThemeNightStart.Text = night;
+    }
 
     private void OnAccentSwatchClick(object sender, MouseButtonEventArgs e)
     {
@@ -810,24 +1633,55 @@ public partial class PageSettings : LauncherPage
     private static string DefaultFontLabel => Loc.T("（默认）系统界面字体");
 
     /// <summary>把系统已安装字体的名字填进下拉框；首项是内置默认。构造时调一次。</summary>
+    /// <summary>系统字体列表缓存：枚举一次要读整套字体注册信息，只在首次打开设置页时在空闲阶段取一次。</summary>
+    private static IReadOnlyList<string>? _systemFontNamesCache;
+
     private void BuildFontList()
     {
         if (CmbAppFont is null) return;
 
-        var names = new List<string> { DefaultFontLabel };
+        if (_systemFontNamesCache is not null)
+        {
+            ApplyFontList();
+            return;
+        }
 
-        try
+        // 首次进入设置页：先只放默认项，等页面渲染和入场动画走完、空闲时再枚举系统字体
+        _suppressFontChanged = true;
+        CmbAppFont.ItemsSource = new[] { DefaultFontLabel };
+        CmbAppFont.SelectedItem = DefaultFontLabel;
+        _suppressFontChanged = false;
+
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
         {
-            names.AddRange(Fonts.SystemFontFamilies
-                .Select(font => font.Source)
-                .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Distinct(StringComparer.CurrentCultureIgnoreCase)
-                .OrderBy(name => name, StringComparer.CurrentCulture));
-        }
-        catch (Exception ex)
-        {
-            Log.Warn(Loc.F("枚举系统字体失败，只保留默认项：{0}", ex.Message));
-        }
+            if (CmbAppFont is null) return;
+
+            var names = new List<string>();
+
+            try
+            {
+                names.AddRange(Fonts.SystemFontFamilies
+                    .Select(font => font.Source)
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase)
+                    .OrderBy(name => name, StringComparer.CurrentCulture));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(Loc.F("枚举系统字体失败，只保留默认项：{0}", ex.Message));
+            }
+
+            _systemFontNamesCache = names;
+            ApplyFontList();
+        }));
+    }
+
+    private void ApplyFontList()
+    {
+        if (CmbAppFont is null) return;
+
+        var names = new List<string> { DefaultFontLabel };
+        if (_systemFontNamesCache is not null) names.AddRange(_systemFontNamesCache);
 
         _suppressFontChanged = true;
 
@@ -1285,6 +2139,79 @@ public partial class PageSettings : LauncherPage
     {
         LabNicknameHint.Text = message;
         LabNicknameHint.SetResourceReference(TextBlock.ForegroundProperty, warn ? "Status.Warn" : "Text.Tertiary");
+    }
+
+    // ————— 高级 · 联机反作弊校验（默认关闭） —————
+
+    private bool _suppressAntiCheatChanged;
+
+    /// <summary>刷新高级页的「联机反作弊校验」勾选框与说明。默认关闭；当前实例被锁定时勾选且不可改。</summary>
+    private void RefreshMultiplayerAntiCheat()
+    {
+        if (ChkMultiplayerAntiCheat is null) return;
+
+        var instance = InstanceManager.Current;
+        var locked = instance?.IsAntiCheatLocked == true;
+        var enabled = locked || SettingsStore.Current.MultiplayerAntiCheat;
+
+        _suppressAntiCheatChanged = true;
+        ChkMultiplayerAntiCheat.IsChecked = enabled;
+        ChkMultiplayerAntiCheat.IsEnabled = !locked;
+        _suppressAntiCheatChanged = false;
+
+        if (locked)
+        {
+            SetMultiplayerAntiCheatHint(
+                Loc.F("当前实例「{0}」由导出者锁定为强制开启反作弊，无法在这里关闭；启动该实例时一定会执行环境校验，并把结果写进带签名的会话信息。", instance!.Name),
+                warn: false);
+            return;
+        }
+
+        SetMultiplayerAntiCheatHint(enabled
+            ? Loc.T("已开启：启动游戏前会只读扫描游戏目录可疑文件、修改器进程/窗口、调试驱动与已知监听端口，结果写入带签名的 HMOL 会话文件；联机补丁也开启反作弊时，任意一方检测到修改器特征都会拦截开局（不再允许强行开始）。只在本机读取，不上传。")
+            : Loc.T("默认关闭。开启后启动器会在启动游戏前做一次只读环境检查，并把结果写进带签名的会话信息；联机补丁也开启反作弊时，检测到外挂会直接拦截开局。只在本机读取，不上传。"),
+            warn: false);
+    }
+
+    private void OnAntiCheatCheckChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressAntiCheatChanged) return;
+        if (InstanceManager.Current?.IsAntiCheatLocked == true)
+        {
+            RefreshMultiplayerAntiCheat();
+            return;
+        }
+
+        var enabled = ChkMultiplayerAntiCheat.IsChecked == true;
+        if (enabled == SettingsStore.Current.MultiplayerAntiCheat)
+        {
+            RefreshMultiplayerAntiCheat();
+            return;
+        }
+
+        SettingsStore.Current.MultiplayerAntiCheat = enabled;
+        SettingsStore.Save();
+
+        RefreshMultiplayerAntiCheat();
+        Log.Info(Loc.F("联机反作弊校验已{0}", enabled ? Loc.T("开启") : Loc.T("关闭")));
+    }
+
+    /// <summary>实例列表 / 当前实例变化时同步反作弊开关的锁定状态。可能来自后台线程。</summary>
+    private void OnStoreChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.InvokeAsync(RefreshMultiplayerAntiCheat);
+            return;
+        }
+
+        RefreshMultiplayerAntiCheat();
+    }
+
+    private void SetMultiplayerAntiCheatHint(string message, bool warn)
+    {
+        LabMultiplayerAntiCheat.Text = message;
+        LabMultiplayerAntiCheat.SetResourceReference(TextBlock.ForegroundProperty, warn ? "Status.Warn" : "Text.Tertiary");
     }
 
     // ————— 游戏内 HUD —————
@@ -1851,7 +2778,7 @@ public partial class PageSettings : LauncherPage
     [
         ("home", Loc.T("主页")),
         ("instances", Loc.T("游戏实例")),
-        ("packages", Loc.T("包管理")),
+        ("packages", Loc.T("实例管理")),
         ("multiplayer", Loc.T("联机")),
         ("download", Loc.T("下载")),
         ("log", Loc.T("运行日志")),
@@ -2333,6 +3260,9 @@ public partial class PageSettings : LauncherPage
     /// <summary>构造期与刷新期不让文本框的改动回写。</summary>
     private bool _suppressExtraWidgetChanged;
 
+    /// <summary>构造期与刷新期不让问候语文本框的改动回写。</summary>
+    private bool _suppressGreetingChanged;
+
     /// <summary>刷新附加小组件的开关与文本。构造与进页面时各调一次。</summary>
     private void RefreshExtraWidgets()
     {
@@ -2343,6 +3273,10 @@ public partial class PageSettings : LauncherPage
         SyncToggle(BtnExtraClock, Loc.T("时钟"), extras.Clock);
         SyncToggle(BtnExtraMemo, Loc.T("便签"), extras.Memo);
         SyncToggle(BtnExtraMusic, Loc.T("音乐"), extras.Music);
+        SyncToggle(BtnExtraTodo, Loc.T("待办"), extras.Todo);
+        SyncToggle(BtnExtraCountdown, Loc.T("倒计时"), extras.Countdown);
+        SyncToggle(BtnExtraSystem, Loc.T("系统状态"), extras.SystemStatus);
+        SyncToggle(BtnExtraGameStats, Loc.T("游戏数据"), extras.GameStats);
 
         BtnClock24.Content = extras.Clock24Hour ? Loc.T("24 小时制") : Loc.T("12 小时制");
         BtnClock24.Tone = extras.Clock24Hour ? ButtonTone.Solid : ButtonTone.Outline;
@@ -2356,6 +3290,13 @@ public partial class PageSettings : LauncherPage
         TxtMemoText.Text = extras.MemoText;
 
         _suppressExtraWidgetChanged = false;
+
+        _suppressGreetingChanged = true;
+        TxtGreetingName.Text = SettingsStore.Current.HomeGreetingName;
+        TxtGreetingCustom.Text = SettingsStore.Current.HomeGreetingText;
+        _suppressGreetingChanged = false;
+
+        RefreshCountdownSettings();
 
         static void SyncToggle(OutlineButton button, string name, bool on)
         {
@@ -2375,6 +3316,10 @@ public partial class PageSettings : LauncherPage
             case "Clock": extras.Clock = !extras.Clock; break;
             case "Memo": extras.Memo = !extras.Memo; break;
             case "Music": extras.Music = !extras.Music; break;
+            case "Todo": extras.Todo = !extras.Todo; break;
+            case "Countdown": extras.Countdown = !extras.Countdown; break;
+            case "SystemStatus": extras.SystemStatus = !extras.SystemStatus; break;
+            case "GameStats": extras.GameStats = !extras.GameStats; break;
             default: return;
         }
 
@@ -2382,6 +3327,111 @@ public partial class PageSettings : LauncherPage
         RefreshExtraWidgets();
 
         Log.Info(Loc.F("主页附加小组件已切换：{0}", tag));
+    }
+
+    // ————— 主页问候语 —————
+
+    private void OnGreetingTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressGreetingChanged) return;
+
+        SettingsStore.Current.HomeGreetingName = TxtGreetingName.Text;
+        SettingsStore.Current.HomeGreetingText = TxtGreetingCustom.Text;
+    }
+
+    private void CommitGreetingText()
+    {
+        if (TxtGreetingName is null || TxtGreetingCustom is null) return;
+
+        SettingsStore.Current.HomeGreetingName = TxtGreetingName.Text;
+        SettingsStore.Current.HomeGreetingText = TxtGreetingCustom.Text;
+    }
+
+    // ————— 倒计时事件 —————
+
+    private void RefreshCountdownSettings()
+    {
+        if (PanCountdownSettings is null) return;
+
+        var items = SettingsStore.Current.ExtraWidgets.CountdownItems ?? [];
+        var rows = new List<CountdownSettingRow>();
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item is null || string.IsNullOrWhiteSpace(item.Name)) continue;
+
+            var daysText = DateTime.TryParseExact((item.Date ?? string.Empty).Trim(),
+                ["yyyy-MM-dd", "yyyy/MM/dd", "yyyy-M-d"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+                ? FormatCountdownDays((date.Date - DateTime.Today).Days)
+                : Loc.T("日期格式无效");
+
+            rows.Add(new CountdownSettingRow
+            {
+                Index = i,
+                Text = $"{item.Name} · {item.Date}",
+                DaysText = daysText
+            });
+        }
+
+        PanCountdownSettings.ItemsSource = rows;
+        LabCountdownHint.Text = rows.Count == 0
+            ? Loc.T("还没有倒计时事件：填名称与日期（yyyy-MM-dd）后点「添加事件」。")
+            : Loc.T("主页倒计时会显示最近一个未过期事件；日期格式为 yyyy-MM-dd。");
+    }
+
+    private static string FormatCountdownDays(int days)
+    {
+        if (days < 0) return Loc.T("已过去");
+        if (days == 0) return Loc.T("就是今天");
+        return Loc.F("{0} 天后", days);
+    }
+
+    private void OnAddCountdownClick(object sender, RoutedEventArgs e)
+    {
+        var owner = Window.GetWindow(this);
+        var name = TxtCountdownName.Text.Trim();
+        var dateText = TxtCountdownDate.Text.Trim();
+
+        if (name.Length == 0)
+        {
+            ChoiceWindow.Warn(owner, Loc.T("添加倒计时事件"), Loc.T("请填写事件名称。"));
+            return;
+        }
+
+        if (!DateTime.TryParseExact(dateText, ["yyyy-MM-dd", "yyyy/MM/dd", "yyyy-M-d"],
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        {
+            ChoiceWindow.Warn(owner, Loc.T("添加倒计时事件"),
+                Loc.T("日期格式不正确，请按 yyyy-MM-dd 填写，例如 2026-12-31。"));
+            return;
+        }
+
+        var extras = SettingsStore.Current.ExtraWidgets;
+        var items = extras.CountdownItems ??= [];
+
+        items.Add(new CountdownItemSetting
+        {
+            Name = name.Length > 40 ? name[..40] : name,
+            Date = date.ToString("yyyy-MM-dd")
+        });
+
+        SettingsStore.Save();
+        TxtCountdownName.Text = string.Empty;
+        TxtCountdownDate.Text = string.Empty;
+        RefreshCountdownSettings();
+    }
+
+    private void OnDeleteCountdownClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: CountdownSettingRow row }) return;
+
+        var items = SettingsStore.Current.ExtraWidgets.CountdownItems;
+        if (items is null || row.Index < 0 || row.Index >= items.Count) return;
+
+        items.RemoveAt(row.Index);
+        SettingsStore.Save();
+        RefreshCountdownSettings();
     }
 
     private void OnClockFormatClick(object sender, RoutedEventArgs e)
@@ -2423,7 +3473,119 @@ public partial class PageSettings : LauncherPage
         if (TxtMemoTitle is null) return;
 
         CaptureExtraWidgetText();
+        CommitGreetingText();
         SettingsStore.Save();
+    }
+
+    // ————— 性能 —————
+
+    private bool _performanceReady;
+
+    private void RefreshPerformance()
+    {
+        if (BtnPerformanceMode is null) return;
+
+        _performanceReady = false;
+        var settings = SettingsStore.Current;
+
+        Sync(BtnPerformanceMode,
+            settings.PerformanceMode ? Loc.T("性能模式：已开启") : Loc.T("性能模式：已关闭"),
+            settings.PerformanceMode);
+        Sync(BtnBackgroundHomeOnly,
+            settings.PauseBackgroundOutsideHome ? Loc.T("背景仅主页播放：已开启") : Loc.T("背景仅主页播放：已关闭"),
+            settings.PauseBackgroundOutsideHome);
+
+        Sync(BtnFpsUnlimited, Loc.T("不限"), settings.AnimationFrameRateLimit == 0);
+        Sync(BtnFps30, "30 fps", settings.AnimationFrameRateLimit == 30);
+        Sync(BtnFps60, "60 fps", settings.AnimationFrameRateLimit == 60);
+
+        Sync(BtnRecyclePages,
+            settings.RecycleHiddenPages ? Loc.T("离屏页面自动回收：已开启") : Loc.T("离屏页面自动回收：已关闭"),
+            settings.RecycleHiddenPages);
+
+        var limitButtons = new[] { BtnPageCache0, BtnPageCache1, BtnPageCache2, BtnPageCache3, BtnPageCache4 };
+        for (var i = 0; i < limitButtons.Length; i++)
+        {
+            var text = i == 0 ? Loc.T("不保留") : Loc.F("保留 {0} 个", i);
+            Sync(limitButtons[i], text, i == settings.HiddenPageCacheLimit);
+        }
+
+        Sync(BtnLogDebug, Loc.T("调试（最详细）"), settings.LogMinLevel <= LogLevel.Debug);
+        Sync(BtnLogInfo, Loc.T("普通"), settings.LogMinLevel == LogLevel.Info);
+        Sync(BtnLogWarn, Loc.T("仅重要（错误与警告）"), settings.LogMinLevel is LogLevel.Warning or LogLevel.Error or LogLevel.Fatal);
+
+        _performanceReady = true;
+
+        static void Sync(OutlineButton button, string text, bool active)
+        {
+            button.Content = text;
+            button.Tone = active ? ButtonTone.Solid : ButtonTone.Outline;
+        }
+    }
+
+    private void OnPerformanceModeClick(object sender, RoutedEventArgs e)
+    {
+        if (!_performanceReady) return;
+
+        var settings = SettingsStore.Current;
+        settings.PerformanceMode = !settings.PerformanceMode;
+        SettingsStore.Save();
+
+        RefreshPerformance();
+        (Window.GetWindow(this) as MainWindow)?.RefreshPerformanceSettings();
+        Log.Info(settings.PerformanceMode ? Loc.T("已开启性能模式") : Loc.T("已关闭性能模式"));
+    }
+
+    private void OnBackgroundHomeOnlyClick(object sender, RoutedEventArgs e)
+    {
+        if (!_performanceReady) return;
+
+        var settings = SettingsStore.Current;
+        settings.PauseBackgroundOutsideHome = !settings.PauseBackgroundOutsideHome;
+        SettingsStore.Save();
+
+        RefreshPerformance();
+        (Window.GetWindow(this) as MainWindow)?.RefreshPerformanceSettings();
+    }
+
+    private void OnFpsLimitClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag } || !int.TryParse(tag, out var limit)) return;
+
+        SettingsStore.Current.AnimationFrameRateLimit = limit;
+        SettingsStore.Save();
+        RefreshPerformance();
+    }
+
+    private void OnRecyclePagesClick(object sender, RoutedEventArgs e)
+    {
+        if (!_performanceReady) return;
+
+        var settings = SettingsStore.Current;
+        settings.RecycleHiddenPages = !settings.RecycleHiddenPages;
+        SettingsStore.Save();
+        RefreshPerformance();
+    }
+
+    private void OnPageCacheLimitClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag } || !int.TryParse(tag, out var limit)) return;
+
+        SettingsStore.Current.HiddenPageCacheLimit = limit;
+        SettingsStore.Save();
+        RefreshPerformance();
+    }
+
+    private void OnLogLevelClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag } || !int.TryParse(tag, out var value)) return;
+
+        SettingsStore.Current.LogMinLevel = (LogLevel)Math.Clamp(value, 0, 5);
+        SettingsStore.Save();
+        App.ApplyLogLevel();
+        RefreshPerformance();
+
+        Log.Info(Loc.F("日志级别已切换为 {0}", SettingsStore.Current.LogMinLevel));
     }
 
     // ————— 窗口与音效 —————
@@ -2449,6 +3611,32 @@ public partial class PageSettings : LauncherPage
         BtnClearIcon.IsEnabled = !string.IsNullOrWhiteSpace(settings.WindowIconFile);
         BtnClearStartSound.IsEnabled = !string.IsNullOrWhiteSpace(settings.StartupSoundFile);
         BtnClearStopSound.IsEnabled = !string.IsNullOrWhiteSpace(settings.ShutdownSoundFile);
+
+        BtnLaunchWindowNone.Tone = settings.AfterLaunchWindowBehavior == LaunchWindowBehavior.None ? ButtonTone.Solid : ButtonTone.Outline;
+        BtnLaunchWindowMinimize.Tone = settings.AfterLaunchWindowBehavior == LaunchWindowBehavior.Minimize ? ButtonTone.Solid : ButtonTone.Outline;
+        BtnLaunchWindowTray.Tone = settings.AfterLaunchWindowBehavior == LaunchWindowBehavior.MinimizeToTray ? ButtonTone.Solid : ButtonTone.Outline;
+
+        BtnRestoreAfterGameExit.Content = settings.RestoreWindowAfterGameExit
+            ? Loc.T("游戏退出后恢复窗口：已开启")
+            : Loc.T("游戏退出后恢复窗口：已关闭");
+        BtnRestoreAfterGameExit.Tone = settings.RestoreWindowAfterGameExit ? ButtonTone.Solid : ButtonTone.Outline;
+    }
+
+    private void OnLaunchWindowBehaviorClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag }) return;
+        if (!Enum.TryParse<LaunchWindowBehavior>(tag, out var behavior)) return;
+
+        SettingsStore.Current.AfterLaunchWindowBehavior = behavior;
+        SettingsStore.Save();
+        RefreshLook();
+    }
+
+    private void OnRestoreAfterGameExitClick(object sender, RoutedEventArgs e)
+    {
+        SettingsStore.Current.RestoreWindowAfterGameExit = !SettingsStore.Current.RestoreWindowAfterGameExit;
+        SettingsStore.Save();
+        RefreshLook();
     }
 
     private static string DescribeLookFile(string? fileName, string emptyText)

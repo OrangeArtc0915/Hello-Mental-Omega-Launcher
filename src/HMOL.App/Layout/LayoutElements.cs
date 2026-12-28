@@ -44,8 +44,7 @@ public static class LayoutElements
     public static IReadOnlyList<LayoutElementInfo> All =>
     [
         new("nav_home", Loc.T("主页"), "lucide/layout-dashboard", GroupNav, "NavHome", ContainerNav),
-        new("nav_instances", Loc.T("游戏实例"), "lucide/layers", GroupNav, "NavInstances", ContainerNav),
-        new("nav_packages", Loc.T("包管理"), "lucide/package", GroupNav, "NavPackages", ContainerNav),
+        new("nav_packages", Loc.T("实例管理"), "lucide/boxes", GroupNav, "NavInstanceManager", ContainerNav),
         new("nav_multiplayer", Loc.T("联机"), "lucide/network", GroupNav, "NavMultiplayer", ContainerNav),
         new("nav_download", Loc.T("下载"), "lucide/download", GroupNav, "NavDownload", ContainerNav),
         new("nav_log", Loc.T("运行日志"), "lucide/scroll-text", GroupNav, "NavLog", ContainerNav),
@@ -113,6 +112,14 @@ public static class HomeLayoutElements
             CanHide: true, DefaultRect: new HomeDefaultRect(35, 78, 30, 20)),
         new("home_music", Loc.T("音乐控制小组件"), "lucide/music", GroupHome, "CardMusicWidget", StageName,
             CanHide: true, DefaultRect: new HomeDefaultRect(67, 78, 31, 20)),
+        new("home_todo", Loc.T("待办清单小组件"), "lucide/check", GroupHome, "CardTodo", StageName,
+            CanHide: true, DefaultRect: new HomeDefaultRect(2, 78, 31, 20)),
+        new("home_countdown", Loc.T("倒计时小组件"), "lucide/flag", GroupHome, "CardCountdown", StageName,
+            CanHide: true, DefaultRect: new HomeDefaultRect(35, 78, 30, 20)),
+        new("home_system", Loc.T("系统状态小组件"), "lucide/gauge", GroupHome, "CardSystemStatus", StageName,
+            CanHide: true, DefaultRect: new HomeDefaultRect(67, 78, 31, 20)),
+        new("home_gamestats", Loc.T("游戏数据小组件"), "lucide/play", GroupHome, "CardGameStats", StageName,
+            CanHide: true, DefaultRect: new HomeDefaultRect(2, 78, 31, 20)),
         // 新闻与广告都是远程内容（survive 分支的 news.md / ads.json），改内容不用发版
         new("home_news", Loc.T("新闻面板"), "lucide/scroll-text", GroupHome, "CardNews", StageName,
             CanHide: true, DefaultRect: new HomeDefaultRect(2, 90, 57, 7)),

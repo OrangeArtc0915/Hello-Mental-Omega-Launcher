@@ -30,6 +30,10 @@ internal sealed class TrayIcon : IDisposable
     private const int NifMessage = 0x1;
     private const int NifIcon = 0x2;
     private const int NifTip = 0x4;
+    private const int NifInfo = 0x10;
+
+    private const uint NiifInfo = 0x1;
+    private const uint NiifWarning = 0x2;
 
     /// <summary>HWND_MESSAGE：消息专用窗口的父句柄。</summary>
     private static readonly IntPtr HwndMessage = new(-3);
@@ -175,6 +179,26 @@ internal sealed class TrayIcon : IDisposable
         catch (Exception ex)
         {
             Log.Warn(Loc.F("更新托盘提示失败：{0}", ex.Message));
+        }
+    }
+
+    /// <summary>弹出托盘气泡提示（游戏启动 / 退出等后台事件）。</summary>
+    public void ShowBalloon(string title, string text, bool warning = false)
+    {
+        if (_disposed || !IsAvailable) return;
+
+        try
+        {
+            var data = _data;
+            data.uFlags = NifInfo;
+            data.szInfoTitle = Truncate(title, 63);
+            data.szInfo = Truncate(text, 255);
+            data.dwInfoFlags = warning ? NiifWarning : NiifInfo;
+            Shell_NotifyIcon(NimModify, ref data);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(Loc.F("显示托盘提示失败：{0}", ex.Message));
         }
     }
 

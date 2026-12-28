@@ -45,7 +45,10 @@ public static class ThemeService
         [AccentTheme.Gruvbox] = Preset("#FE8019"),
         [AccentTheme.RosePine] = Preset("#EB6F92"),
         [AccentTheme.Solarized] = Preset("#268BD2"),
-        [AccentTheme.Sakura] = Preset("#F08FB0")
+        [AccentTheme.Sakura] = Preset("#F08FB0"),
+        [AccentTheme.Mint] = Preset("#2FAE8F"),
+        [AccentTheme.Amber] = Preset("#D99A1E"),
+        [AccentTheme.Wine] = Preset("#B03A4E")
     };
 
     /// <summary>由一个主色推出一整套色阶（与自定义强调色用的是同一套规则）。</summary>
@@ -75,12 +78,21 @@ public static class ThemeService
         SyncSystemWatcher();
     }
 
-    public static void SetTheme(ThemeMode mode, AccentTheme accent)
+    /// <summary>
+    /// 应用明暗模式与强调色。<paramref name="persist"/> 为 false 时只改当前生效的主题、不改设置里的
+    /// 手动偏好（「按时间自动切换明暗」用，关闭定时后还能回到用户原来选的主题）。
+    /// </summary>
+    public static void SetTheme(ThemeMode mode, AccentTheme accent, bool persist = true)
     {
         Mode = mode;
         Accent = accent;
-        SettingsStore.Current.ThemeMode = mode;
-        SettingsStore.Current.Accent = accent;
+
+        if (persist)
+        {
+            SettingsStore.Current.ThemeMode = mode;
+            SettingsStore.Current.Accent = accent;
+        }
+
         Apply();
         SyncSystemWatcher();
     }

@@ -50,6 +50,13 @@ public partial class PageLog : LauncherPage
     /// <summary>当前视图的关键词过滤（空串表示不过滤）。</summary>
     private string _filter = string.Empty;
 
+    /// <summary>当前视图的级别过滤：all / warnError / warn / error。</summary>
+    private string _levelFilter = "all";
+
+    private bool _suppressLevelChanged = true;
+
+    private sealed record LevelFilterOption(string Value, string Display);
+
     private int _tab;
     private string? _diskFile;
     private bool _subscribed;
@@ -65,7 +72,29 @@ public partial class PageLog : LauncherPage
         _anim.Group(40, PanLogTabs, PanLogOps);
         _anim.Group(120, CardLog);
 
+        BuildLevelOptions();
         SwitchTab(0);
+    }
+
+    private void BuildLevelOptions()
+    {
+        if (CmbLevel is null) return;
+
+        _suppressLevelChanged = true;
+
+        var options = new List<LevelFilterOption>
+        {
+            new("all", Loc.T("全部级别")),
+            new("warnError", Loc.T("警告及以上")),
+            new("error", Loc.T("仅错误")),
+            new("warn", Loc.T("仅警告")),
+            new("info", Loc.T("仅信息")),
+            new("debug", Loc.T("仅调试与追踪"))
+        };
+
+        CmbLevel.ItemsSource = options;
+        CmbLevel.SelectedItem = options[0];
+        _suppressLevelChanged = false;
     }
 
     // ————— 生命周期 —————
@@ -144,8 +173,8 @@ public partial class PageLog : LauncherPage
         if (_rows.Count >= ActivityLog.Capacity) _rows.RemoveAt(0);
         _rows.Add(ToRow(line));
 
-        // 有筛选时整表重绘，保证刚进来的行也按关键词过一遍
-        if (_filter.Length > 0)
+        // 有筛选时整表重绘，保证刚进来的行也按关键词 / 级别过一遍
+        if (HasActiveFilter)
         {
             Render();
             return;
@@ -226,7 +255,45 @@ public partial class PageLog : LauncherPage
     }
 
     private bool Matches(ViewRow row)
-        => _filter.Length == 0 || row.Text.Contains(_filter, StringComparison.OrdinalIgnoreCase);
+    {
+        if (_filter.Length > 0 && !row.Text.Contains(_filter, StringComparison.OrdinalIgnoreCase)) return false;
+
+        return _levelFilter switch
+        {
+            "warnError" => row.Level is "WARN" or "WARNING" or "ERROR" or "FATAL",
+            "warn" => row.Level is "WARN" or "WARNING",
+            "error" => row.Level is "ERROR" or "FATAL",
+            "info" => row.Level == "INFO",
+            "debug" => row.Level is "DEBUG" or "TRACE",
+            _ => true
+        };
+    }
+
+    /// <summary>把当前筛选后的日志行复制到剪贴板，方便直接发给别人排查问题。</summary>
+    private void OnCopyLogClick(object sender, RoutedEventArgs e)
+    {
+        var matched = _rows.Where(Matches).ToList();
+
+        if (matched.Count == 0)
+        {
+            LabStatus.Text = Loc.T("当前视图没有可复制的日志行。");
+            return;
+        }
+
+        try
+        {
+            var text = string.Join(Environment.NewLine,
+                matched.Select(row => $"[{row.Time}] [{row.Level}] [{row.Source}] {row.Text}"));
+
+            Clipboard.SetText(text);
+            LabStatus.Text = Loc.F("已复制 {0} 行日志到剪贴板。", matched.Count);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(Loc.F("复制日志到剪贴板失败：{0}", ex.Message));
+            LabStatus.Text = Loc.F("复制失败：{0}", ex.Message);
+        }
+    }
 
     private void OnFilterChanged(object sender, TextChangedEventArgs e)
     {
@@ -238,6 +305,19 @@ public partial class PageLog : LauncherPage
         Render();
     }
 
+    private void OnLevelFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressLevelChanged) return;
+        if (CmbLevel?.SelectedItem is not LevelFilterOption option) return;
+
+        if (string.Equals(option.Value, _levelFilter, StringComparison.Ordinal)) return;
+
+        _levelFilter = option.Value;
+        Render();
+    }
+
+    private bool HasActiveFilter => _filter.Length > 0 || !string.Equals(_levelFilter, "all", StringComparison.Ordinal);
+
     private void RefreshEmptyHint()
     {
         var hasRows = PanLines.Children.Count > 0;
@@ -248,8 +328,10 @@ public partial class PageLog : LauncherPage
 
         if (hasRows) return;
 
-        LabEmpty.Text = _filter.Length > 0
-            ? Loc.F("没有匹配「{0}」的日志行。", _filter)
+        LabEmpty.Text = HasActiveFilter
+            ? (_filter.Length > 0
+                ? Loc.F("没有匹配「{0}」的日志行。", _filter)
+                : Loc.T("没有符合当前级别筛选的日志行。"))
             : _tab switch
             {
                 2 => Loc.T("日志目录里还没有文件。"),
@@ -269,9 +351,14 @@ public partial class PageLog : LauncherPage
             _ => Loc.T("应用日志")
         };
 
-        LabStatus.Text = _filter.Length > 0
-            ? Loc.F("共 {0} 行 · 命中 {1} 行 · {2}", _rows.Count, PanLines.Children.Count, scope)
-            : Loc.F("共 {0} 行 · {1}", _rows.Count, scope);
+        var matched = _rows.Where(Matches).ToList();
+        var errors = matched.Count(item => item.Level == "ERROR");
+        var warns = matched.Count(item => item.Level == "WARN");
+        var counts = Loc.F("错误 {0} · 警告 {1}", errors, warns);
+
+        LabStatus.Text = HasActiveFilter
+            ? Loc.F("共 {0} 行 · 命中 {1} 行（{2}） · {3}", _rows.Count, PanLines.Children.Count, counts, scope)
+            : Loc.F("共 {0} 行（{1}） · {2}", _rows.Count, counts, scope);
     }
 
     // ————— 磁盘日志 —————

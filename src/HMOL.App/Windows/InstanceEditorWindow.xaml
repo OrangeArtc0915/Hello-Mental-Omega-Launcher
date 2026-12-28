@@ -17,6 +17,25 @@
     <c:SurfaceCard x:Name="Card" Padding="0" UseShadow="False">
         <StackPanel Margin="16,12,16,16">
 
+            <!-- 从模板开始（仅新建时显示） -->
+            <StackPanel x:Name="PanTemplate" Margin="0,0,0,14" Visibility="Collapsed">
+                <TextBlock FontSize="12"
+                           Foreground="{DynamicResource Text.Secondary}"
+                           Text="{loc:T '从模板开始（可选）'}" />
+                <ComboBox x:Name="CmbTemplate"
+                          Height="34"
+                          Margin="0,6,0,0"
+                          DisplayMemberPath="Display"
+                          Foreground="{DynamicResource Text.Primary}"
+                          VerticalContentAlignment="Center"
+                          SelectionChanged="OnTemplateChanged" />
+                <TextBlock Margin="0,6,0,0"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource Text.Tertiary}"
+                           TextWrapping="Wrap"
+                           Text="{loc:T '选择模板会预填游戏类型、版本隔离、标签与启动选项；仍然可以继续修改下面的内容。'}" />
+            </StackPanel>
+
             <!-- 实例名称 -->
             <TextBlock FontSize="12"
                        Foreground="{DynamicResource Text.Secondary}"
@@ -239,11 +258,37 @@
                          Foreground="{DynamicResource Text.Primary}" />
             </Border>
 
+            <!-- 标签：逗号 / 顿号 / 分号分隔，用于筛选与分类 -->
+            <TextBlock Margin="0,16,0,0"
+                       FontSize="12"
+                       Foreground="{DynamicResource Text.Secondary}"
+                       Text="{loc:T '标签（可选）'}" />
+            <Border Height="38"
+                    Margin="0,6,0,0"
+                    Padding="10,0"
+                    Background="{DynamicResource Surface.Sunken}"
+                    BorderBrush="{DynamicResource Border.Default}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.Button}">
+                <TextBox x:Name="TxtTags"
+                         VerticalContentAlignment="Center"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         CaretBrush="{DynamicResource Text.Primary}"
+                         Foreground="{DynamicResource Text.Primary}"
+                         ToolTip="{loc:T '用逗号、顿号或分号分隔，例如：联机、测试、原版'}" />
+            </Border>
+            <TextBlock Margin="0,6,0,0"
+                       FontSize="11.5"
+                       Foreground="{DynamicResource Text.Tertiary}"
+                       TextWrapping="Wrap"
+                       Text="{loc:T '标签会显示在实例卡片上，也可以直接在实例页的搜索框里按标签筛选；置顶可在实例卡片上操作。'}" />
+
             <TextBlock Margin="0,14,0,0"
                        FontSize="11.5"
                        Foreground="{DynamicResource Text.Tertiary}"
                        TextWrapping="Wrap"
-                       Text="{loc:T '心灵终结目录需含 Mental_Omega 子目录或特征主程序；原版 / 尤复需有对应主程序（ra2.exe / ra2md.exe）；其它红警 Mod 请手动指定主程序，指定后对目录不再作要求。'}" />
+                       Text="{loc:T '心灵终结目录需含 Mental_Omega 子目录或特征主程序；原版 / 尤复需有对应主程序（原版：ra2.exe / game.exe；尤复：ra2md.exe / gamemd.exe）；其它红警 Mod 请手动指定主程序，指定后对目录不再作要求。'}" />
 
             <StackPanel Margin="0,16,0,0"
                         HorizontalAlignment="Right"

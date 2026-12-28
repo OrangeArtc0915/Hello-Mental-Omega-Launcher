@@ -173,17 +173,11 @@
                                                    Tag="0"
                                                    Text="{loc:T '主页'}"
                                                    Checked="OnNavChecked" />
-                                        <c:NavItem x:Name="NavInstances"
+                                        <c:NavItem x:Name="NavInstanceManager"
                                                    GroupName="MainNav"
-                                                   Icon="lucide/layers"
-                                                   Tag="1"
-                                                   Text="{loc:T '游戏实例'}"
-                                                   Checked="OnNavChecked" />
-                                        <c:NavItem x:Name="NavPackages"
-                                                   GroupName="MainNav"
-                                                   Icon="lucide/package"
+                                                   Icon="lucide/boxes"
                                                    Tag="2"
-                                                   Text="{loc:T '包管理'}"
+                                                   Text="{loc:T '实例管理'}"
                                                    Checked="OnNavChecked" />
                                         <c:NavItem x:Name="NavMultiplayer"
                                                    GroupName="MainNav"
@@ -386,6 +380,57 @@
                                                    Tag="15"
                                                    Text="{loc:T '高级'}"
                                                    Checked="OnSetupCategoryChecked" />
+                                        <c:NavItem x:Name="SetupCatPerformance"
+                                                   GroupName="SetupNav"
+                                                   Icon="lucide/gauge"
+                                                   Tag="16"
+                                                   Text="{loc:T '性能'}"
+                                                   Checked="OnSetupCategoryChecked" />
+                                    </StackPanel>
+
+                                    <!--
+                                        实例管理分类栏：进实例管理页时顶替主导航，离开后还原。
+                                        实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理。
+                                    -->
+                                    <StackPanel x:Name="PanInstanceManagerNav"
+                                                Margin="0,12,0,0"
+                                                VerticalAlignment="Top"
+                                                Visibility="Collapsed">
+                                        <c:NavItem x:Name="InstMgrBack"
+                                                   GroupName="InstMgrBackNav"
+                                                   Icon="lucide/arrow-left"
+                                                   Text="{loc:T '返回'}"
+                                                   Click="OnInstanceManagerBackClick" />
+                                        <c:NavItem x:Name="InstMgrCatInstances"
+                                                   GroupName="InstMgrNav"
+                                                   Icon="lucide/layers"
+                                                   Tag="0"
+                                                   Text="{loc:T '实例列表'}"
+                                                   Checked="OnInstanceManagerCategoryChecked" />
+                                        <c:NavItem x:Name="InstMgrCatPackages"
+                                                   GroupName="InstMgrNav"
+                                                   Icon="lucide/package"
+                                                   Tag="1"
+                                                   Text="{loc:T '包管理'}"
+                                                   Checked="OnInstanceManagerCategoryChecked" />
+                                        <c:NavItem x:Name="InstMgrCatSaves"
+                                                   GroupName="InstMgrNav"
+                                                   Icon="lucide/save"
+                                                   Tag="2"
+                                                   Text="{loc:T '存档管理'}"
+                                                   Checked="OnInstanceManagerCategoryChecked" />
+                                        <c:NavItem x:Name="InstMgrCatBackups"
+                                                   GroupName="InstMgrNav"
+                                                   Icon="lucide/file-archive"
+                                                   Tag="3"
+                                                   Text="{loc:T '备份管理'}"
+                                                   Checked="OnInstanceManagerCategoryChecked" />
+                                        <c:NavItem x:Name="InstMgrCatTools"
+                                                   GroupName="InstMgrNav"
+                                                   Icon="lucide/tool-case"
+                                                   Tag="4"
+                                                   Text="{loc:T '工具与清理'}"
+                                                   Checked="OnInstanceManagerCategoryChecked" />
                                     </StackPanel>
 
                                     <!--

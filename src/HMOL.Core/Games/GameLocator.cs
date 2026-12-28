@@ -36,12 +36,14 @@ public static class GameLocator
         [GameKind.OriginalRa2] =
         [
             "ra2.exe",
+            "game.exe",
             "gamemd.exe"
         ],
         [GameKind.YurisRevenge] =
         [
             "ra2md.exe",
-            "gamemd.exe"
+            "gamemd.exe",
+            "yuri.exe"
         ],
         [GameKind.Other] = []
     };
@@ -148,6 +150,41 @@ public static class GameLocator
             _ => FindExecutable(path, kind) is not null
         };
     }
+
+    /// <summary>
+    /// 按目录里的特征文件猜测游戏类型，猜不出返回 null。
+    /// 顺序：心灵终结（Mental_Omega 目录 / 特征主程序）→ 尤里的复仇（gamemd.exe / ra2md.exe / yuri.exe，
+    /// 或 ra2md.mix + ra2md.csf）→ 红警2 原版（ra2.exe / game.exe）。用于新建实例选目录时自动匹配类型，
+    /// 以及体检时发现「类型设置与目录不符」。
+    /// </summary>
+    public static GameKind? DetectKind(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return null;
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (IsMoDirectory(full)) return GameKind.MentalOmega;
+
+        if (HasAnyFile(full, "gamemd.exe", "ra2md.exe", "yuri.exe") ||
+            (File.Exists(Path.Combine(full, "ra2md.mix")) && File.Exists(Path.Combine(full, "ra2md.csf"))))
+            return GameKind.YurisRevenge;
+
+        if (HasAnyFile(full, "ra2.exe", "game.exe")) return GameKind.OriginalRa2;
+
+        return null;
+    }
+
+    /// <summary>目录里是否存在任意一个指定文件名（大小写不敏感由文件系统负责）。</summary>
+    private static bool HasAnyFile(string directory, params string[] names)
+        => names.Any(name => File.Exists(Path.Combine(directory, name)));
 
     /// <summary>统一为不带尾部分隔符的完整路径（旧版路径比较前会做 abspath）。</summary>
     public static string NormalizePath(string? path)

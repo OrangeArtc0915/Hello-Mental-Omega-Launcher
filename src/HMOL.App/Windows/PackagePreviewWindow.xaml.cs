@@ -36,6 +36,18 @@ public partial class PackagePreviewWindow : Window
         return window.ShowDialog() == true && window._confirmed;
     }
 
+    /// <summary>只读预览：不提供「继续安装」，只显示文件清单与目标位置情况。</summary>
+    public static void Show(Window? owner, PackagePreview preview)
+    {
+        var window = new PackagePreviewWindow { Owner = owner };
+
+        window.Fill(preview);
+        window.BtnCancel.Visibility = Visibility.Collapsed;
+        window.BtnOk.Content = Loc.T("关闭");
+
+        window.ShowDialog();
+    }
+
     private void Fill(PackagePreview preview)
     {
         LabTitle.Text = Loc.F("安装前预览：{0}", preview.PackageName);

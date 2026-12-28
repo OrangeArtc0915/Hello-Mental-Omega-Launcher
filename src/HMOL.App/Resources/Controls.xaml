@@ -775,30 +775,20 @@
                             CornerRadius="{DynamicResource Radius.Item}">
                         <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="3" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
-                            <Border x:Name="Indicator"
-                                    Grid.Column="0"
-                                    Width="3"
-                                    Height="18"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Background="{DynamicResource Nav.Indicator}"
-                                    CornerRadius="2" />
-
                             <svg:SvgIcon x:Name="IconElement"
-                                         Grid.Column="1"
+                                         Grid.Column="0"
                                          Width="{TemplateBinding IconSize}"
                                          Height="{TemplateBinding IconSize}"
-                                         Margin="12,0,0,0"
+                                         Margin="14,0,0,0"
                                          VerticalAlignment="Center"
                                          IconBrush="{DynamicResource Nav.Text}" />
 
                             <TextBlock x:Name="TextElement"
-                                       Grid.Column="2"
+                                       Grid.Column="1"
                                        Margin="10,0,12,0"
                                        VerticalAlignment="Center"
                                        FontSize="13.5"

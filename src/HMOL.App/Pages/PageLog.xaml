@@ -17,7 +17,6 @@
         <c:PageHeader x:Name="HeaderLog"
                       Grid.Row="0"
                       Title="{loc:T '运行日志'}"
-                      Subtitle="{loc:T '启动器的操作记录与游戏进程输出；内存里只留最近 500 条，切走页面也不会丢'}"
                       Icon="lucide/scroll-text" />
 
         <!-- 数据来源：内存日志按来源分两块，磁盘日志看落盘文件。视图切换单独一行，不与页头操作混在一起 -->
@@ -48,6 +47,9 @@
                     Margin="0,10,0,0"
                     Orientation="Horizontal">
             <c:OutlineButton Content="{loc:T '刷新'}" Click="OnRefreshClick" />
+            <c:OutlineButton Margin="8,0,0,0"
+                             Content="{loc:T '复制当前视图'}"
+                             Click="OnCopyLogClick" />
             <c:OutlineButton Margin="8,0,0,0"
                              Content="{loc:T '清空视图'}"
                              Click="OnClearClick" />
@@ -86,6 +88,15 @@
                          ToolTip="{loc:T '输入关键词筛选当前视图'}"
                          TextChanged="OnFilterChanged" />
             </Border>
+            <ComboBox x:Name="CmbLevel"
+                      Width="116"
+                      Height="30"
+                      Margin="8,0,0,0"
+                      VerticalAlignment="Center"
+                      DisplayMemberPath="Display"
+                      Foreground="{DynamicResource Text.Primary}"
+                      ToolTip="{loc:T '按日志级别筛选当前视图'}"
+                      SelectionChanged="OnLevelFilterChanged" />
             <TextBlock x:Name="LabStatus"
                        Margin="12,0,0,0"
                        VerticalAlignment="Center"

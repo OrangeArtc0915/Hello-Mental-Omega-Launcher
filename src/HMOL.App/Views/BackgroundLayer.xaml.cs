@@ -97,12 +97,13 @@ public partial class BackgroundLayer : UserControl
     public void ApplyFromSettings(string? overrideFile = null)
     {
         var background = SettingsStore.Current.Background;
+        var performance = SettingsStore.Current.PerformanceMode;
 
         _pageOverride = overrideFile;
 
         ArrangeRotation(background);
 
-        if (!background.Parallax)
+        if (!background.Parallax || performance)
         {
             TfParallax.X = 0;
             TfParallax.Y = 0;
@@ -112,13 +113,14 @@ public partial class BackgroundLayer : UserControl
             ? _rotationQueue[Math.Clamp(_rotationIndex, 0, _rotationQueue.Count - 1)]
             : background.FileName);
 
-        Apply(fileName, background.BlurRadius, background.DimPercent, background.FadeMs);
+        // 性能模式关闭模糊这类重特效，只保留暗化
+        Apply(fileName, performance ? 0 : background.BlurRadius, background.DimPercent, background.FadeMs);
     }
 
-    /// <summary>鼠标视差：nx / ny 是 −1..1 的归一化位置。关闭视差时把位移归零。</summary>
+    /// <summary>鼠标视差：nx / ny 是 −1..1 的归一化位置。关闭视差或性能模式时把位移归零。</summary>
     public void SetParallax(double nx, double ny)
     {
-        if (!SettingsStore.Current.Background.Parallax)
+        if (!SettingsStore.Current.Background.Parallax || SettingsStore.Current.PerformanceMode)
         {
             TfParallax.X = 0;
             TfParallax.Y = 0;
@@ -167,6 +169,7 @@ public partial class BackgroundLayer : UserControl
         // 先归零：新画面出现之前不能让上一张背景闪一帧，淡入会把它推回 1
         PanRoot.Opacity = 0;
         _pendingFadeMs = fadeMs;
+        var asyncImage = false;
 
         try
         {
@@ -192,10 +195,11 @@ public partial class BackgroundLayer : UserControl
                     }
                     else
                     {
-                        ImgBackground.Source = LoadFrozen(path);
-                        ImgBackground.Visibility = Visibility.Visible;
-
+                        // 大图解码放到后台线程，切页/启动时不阻塞界面线程；完成后按版本号防串图
+                        var version = _loadVersion;
                         Log.Info(Loc.F("背景：图片 {0}（模糊 {1}，暗化 {2}%，{3}）", Path.GetFileName(path), blur, dimPercent, FillText(fill)));
+                        _ = LoadImageAsync(path, version);
+                        asyncImage = true;
                     }
                     break;
             }
@@ -210,8 +214,9 @@ public partial class BackgroundLayer : UserControl
             return;
         }
 
-        // 动图与视频要等解码出第一帧才有画面，那时候再淡入；否则会先闪一下空背景再蹦出画面
+        // 动图 / 视频 / 异步图片要等首帧出来再淡入，否则会先闪一下空背景再蹦出画面
         if (kind is BackgroundKind.Gif or BackgroundKind.Video) return;
+        if (asyncImage) return;
 
         FadeIn(fadeMs);
     }
@@ -758,6 +763,28 @@ public partial class BackgroundLayer : UserControl
     }
 
     // ————— 内部 —————
+
+    private async Task LoadImageAsync(string path, int version)
+    {
+        try
+        {
+            var image = await Task.Run(() => LoadFrozen(path));
+
+            if (version != _loadVersion || !string.Equals(_appliedPath, path, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            ImgBackground.Source = image;
+            ImgBackground.Visibility = Visibility.Visible;
+            FadeIn(_pendingFadeMs);
+        }
+        catch (Exception ex)
+        {
+            if (version != _loadVersion) return;
+
+            Log.Warn(Loc.F("背景加载失败，回退主题渐变：{0}", ex.Message));
+            Reset();
+        }
+    }
 
     /// <summary>解码成冻结的位图：避免 WPF 一直占着原文件句柄，用户也就删得掉自己的原图。</summary>
     private static BitmapSource LoadFrozen(string file)

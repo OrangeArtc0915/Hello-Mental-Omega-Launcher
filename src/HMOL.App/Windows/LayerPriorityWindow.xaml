@@ -1,0 +1,234 @@
+<Window xmlns:loc="clr-namespace:HMOL.App.Localization" x:Class="HMOL.App.Windows.LayerPriorityWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:HMOL.App.Controls"
+        Width="760"
+        Height="620"
+        MinWidth="600"
+        MinHeight="480"
+        ResizeMode="CanResize"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource Surface.Window}"
+        Foreground="{DynamicResource Text.Primary}"
+        FontFamily="{DynamicResource AppFont}"
+        Icon="pack://application:,,,/HMOL;component/Assets/AppIcon.ico"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <c:SurfaceCard Padding="0" UseShadow="False">
+        <Grid Margin="16,12,16,16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock x:Name="LabTitle"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource Text.Primary}"
+                       TextWrapping="Wrap" />
+
+            <TextBlock x:Name="LabSummary"
+                       Grid.Row="1"
+                       Margin="0,8,0,0"
+                       FontSize="12"
+                       Foreground="{DynamicResource Text.Secondary}"
+                       TextWrapping="Wrap" />
+
+            <Grid Grid.Row="2" Margin="0,10,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="1.1*" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '生效优先级（上面的包优先）'}" />
+
+                    <Border Grid.Row="1"
+                            Margin="0,6,0,0"
+                            Background="{DynamicResource Surface.Sunken}"
+                            BorderBrush="{DynamicResource Border.Default}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource Radius.Item}">
+                        <Grid>
+                            <TextBlock x:Name="LabNoLayers"
+                                       Margin="12"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       Text="{loc:T '当前实例还没有包层记录。'}"
+                                       TextWrapping="Wrap"
+                                       Visibility="Collapsed" />
+
+                            <ListBox x:Name="ListLayers"
+                                     Padding="4"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     VirtualizingPanel.IsVirtualizing="True"
+                                     VirtualizingPanel.VirtualizationMode="Recycling">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,0,0,5"
+                                                Padding="8,6"
+                                                Background="{DynamicResource Surface.Card}"
+                                                CornerRadius="{DynamicResource Radius.Item}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0"
+                                                        Width="22"
+                                                        Height="22"
+                                                        VerticalAlignment="Center"
+                                                        Background="{DynamicResource Accent.Faint}"
+                                                        CornerRadius="11">
+                                                    <TextBlock HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"
+                                                               FontSize="10.5"
+                                                               Foreground="{DynamicResource Text.Secondary}"
+                                                               Text="{Binding OrderText}" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1" Margin="8,0,8,0" VerticalAlignment="Center">
+                                                    <TextBlock FontSize="12"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource Text.Primary}"
+                                                               Text="{Binding Name}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip="{Binding Name}" />
+                                                    <TextBlock Margin="0,2,0,0"
+                                                               FontSize="10.5"
+                                                               Foreground="{DynamicResource Text.Tertiary}"
+                                                               Text="{Binding Meta}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <c:OutlineButton Width="46"
+                                                                     Padding="0,3"
+                                                                     Content="{loc:T '上移'}"
+                                                                     FontSize="11"
+                                                                     Tag="{Binding}"
+                                                                     IsEnabled="{Binding CanMoveUp}"
+                                                                     Click="OnMoveUpClick" />
+                                                    <c:OutlineButton Width="46"
+                                                                     Margin="4,0,0,0"
+                                                                     Padding="0,3"
+                                                                     Content="{loc:T '下移'}"
+                                                                     FontSize="11"
+                                                                     Tag="{Binding}"
+                                                                     IsEnabled="{Binding CanMoveDown}"
+                                                                     Click="OnMoveDownClick" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock x:Name="LabConflictsTitle"
+                               Grid.Row="0"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               Text="{loc:T '冲突文件'}" />
+
+                    <Border Grid.Row="1"
+                            Margin="0,6,0,0"
+                            Background="{DynamicResource Surface.Sunken}"
+                            BorderBrush="{DynamicResource Border.Default}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource Radius.Item}">
+                        <Grid>
+                            <TextBlock x:Name="LabNoConflicts"
+                                       Margin="12"
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       Text="{loc:T '没有多个已启用包同时修改同一个文件。'}"
+                                       TextWrapping="Wrap" />
+
+                            <ListBox x:Name="ListConflicts"
+                                     Padding="4"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Foreground="{DynamicResource Text.Primary}"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     VirtualizingPanel.IsVirtualizing="True"
+                                     VirtualizingPanel.VirtualizationMode="Recycling"
+                                     Visibility="Collapsed">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,0,0,5"
+                                                Padding="8,6"
+                                                Background="{DynamicResource Surface.Card}"
+                                                CornerRadius="{DynamicResource Radius.Item}">
+                                            <StackPanel>
+                                                <TextBlock FontFamily="Consolas, Microsoft YaHei UI"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource Text.Secondary}"
+                                                           Text="{Binding Path}"
+                                                           TextWrapping="Wrap" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource Status.Success}"
+                                                           Text="{Binding WinnerText}"
+                                                           TextWrapping="Wrap" />
+                                                <TextBlock Margin="0,2,0,0"
+                                                           FontSize="10.5"
+                                                           Foreground="{DynamicResource Text.Tertiary}"
+                                                           Text="{Binding Detail}"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <Grid Grid.Row="3" Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Margin="0,0,12,0"
+                           VerticalAlignment="Center"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource Text.Tertiary}"
+                           Text="{loc:T '调整顺序后，冲突文件会自动切换为优先级最高的已启用包版本；已禁用包保持原启用状态。'}"
+                           TextWrapping="Wrap" />
+                <c:OutlineButton Grid.Column="1"
+                                 Width="88"
+                                 Height="32"
+                                 Content="{loc:T '关闭'}"
+                                 Tone="Solid"
+                                 Click="OnCloseClick" />
+            </Grid>
+        </Grid>
+    </c:SurfaceCard>
+</Window>

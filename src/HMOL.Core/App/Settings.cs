@@ -10,7 +10,7 @@ public enum ThemeMode
     System = 2
 }
 
-/// <summary>强调色预设。前面四套是启动器自带的基础色，后面八套取自常见的高辨识度配色。</summary>
+/// <summary>强调色预设。前面四套是启动器自带的基础色，后面几套取自常见的高辨识度配色。</summary>
 public enum AccentTheme
 {
     Default = 0,
@@ -24,7 +24,10 @@ public enum AccentTheme
     Gruvbox = 8,
     RosePine = 9,
     Solarized = 10,
-    Sakura = 11
+    Sakura = 11,
+    Mint = 12,
+    Amber = 13,
+    Wine = 14
 }
 
 /// <summary>主页显示模式。</summary>
@@ -64,6 +67,35 @@ public enum CloseAction
 
     /// <summary>最小化到系统托盘，程序继续在后台运行。</summary>
     MinimizeToTray = 2
+}
+
+/// <summary>启动游戏后启动器窗口的处理方式。</summary>
+public enum LaunchWindowBehavior
+{
+    /// <summary>不处理（默认）。</summary>
+    None = 0,
+
+    /// <summary>最小化到任务栏。</summary>
+    Minimize = 1,
+
+    /// <summary>收起到系统托盘。</summary>
+    MinimizeToTray = 2
+}
+
+/// <summary>上次关闭时记住的主窗口位置与大小（WPF 的设备无关单位）。</summary>
+public sealed class WindowPlacementSettings
+{
+    public bool HasPlacement { get; set; }
+
+    public double Left { get; set; }
+
+    public double Top { get; set; }
+
+    public double Width { get; set; }
+
+    public double Height { get; set; }
+
+    public bool Maximized { get; set; }
 }
 
 /// <summary>主页背景设置。素材文件会被复制进 Paths.Backgrounds，避免用户原图被移走后背景失效。</summary>
@@ -154,6 +186,41 @@ public sealed class HomeExtraWidgetSettings
 
     /// <summary>音乐控制小组件（控制背景音乐）。</summary>
     public bool Music { get; set; }
+
+    /// <summary>待办清单小组件：可在主页卡片里直接增删与勾选。</summary>
+    public bool Todo { get; set; }
+
+    /// <summary>待办事项清单。</summary>
+    public List<TodoItemSetting> TodoItems { get; set; } = [];
+
+    /// <summary>倒计时小组件。</summary>
+    public bool Countdown { get; set; }
+
+    /// <summary>倒计时事件清单。</summary>
+    public List<CountdownItemSetting> CountdownItems { get; set; } = [];
+
+    /// <summary>系统状态小组件（CPU / 内存 / 游戏盘空间）。</summary>
+    public bool SystemStatus { get; set; }
+
+    /// <summary>游戏数据小组件（当前实例的游玩统计）。</summary>
+    public bool GameStats { get; set; }
+}
+
+/// <summary>待办清单里的一条事项。</summary>
+public sealed class TodoItemSetting
+{
+    public string Text { get; set; } = string.Empty;
+
+    public bool Done { get; set; }
+}
+
+/// <summary>倒计时里的一个事件。</summary>
+public sealed class CountdownItemSetting
+{
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>目标日期，格式 <c>yyyy-MM-dd</c>。</summary>
+    public string Date { get; set; } = string.Empty;
 }
 
 /// <summary>背景音乐设置。</summary>
@@ -233,6 +300,57 @@ public sealed class Settings
 
     private double _animationSpeed = 1.0;
 
+    /// <summary>性能模式：一键关闭界面动效与重特效，并让背景动画只在主页运行。</summary>
+    public bool PerformanceMode { get; set; }
+
+    /// <summary>界面动画帧率上限：0 表示不限，可选 30 / 60。</summary>
+    public int AnimationFrameRateLimit
+    {
+        get => _animationFrameRateLimit;
+        set => _animationFrameRateLimit = value is 30 or 60 ? value : 0;
+    }
+
+    private int _animationFrameRateLimit;
+
+    /// <summary>背景视频 / 动图 / 轮播只在主页可见时运行（性能模式开启时自动生效）。</summary>
+    public bool PauseBackgroundOutsideHome { get; set; }
+
+    /// <summary>切换页面后自动回收不用的页面实例，降低长期使用的内存占用。</summary>
+    public bool RecycleHiddenPages { get; set; } = true;
+
+    /// <summary>离屏页面最多保留几个（0 表示离开后立即回收，最多 6 个）。</summary>
+    public int HiddenPageCacheLimit
+    {
+        get => _hiddenPageCacheLimit;
+        set => _hiddenPageCacheLimit = Math.Clamp(value, 0, 6);
+    }
+
+    private int _hiddenPageCacheLimit = 3;
+
+    /// <summary>日志最低输出级别：Debug 调试 / Info 普通 / Warning 仅重要。默认输出全部调试日志。</summary>
+    public HMOL.Core.Logging.LogLevel LogMinLevel { get; set; } = HMOL.Core.Logging.LogLevel.Debug;
+
+    /// <summary>是否按时间段自动切换明暗主题。</summary>
+    public bool AutoThemeScheduleEnabled { get; set; }
+
+    /// <summary>自动明暗：白天开始时间（HH:mm，到点切浅色）。</summary>
+    public string AutoThemeDayStart { get; set; } = "07:00";
+
+    /// <summary>自动明暗：夜间开始时间（HH:mm，到点切深色）。</summary>
+    public string AutoThemeNightStart { get; set; } = "19:00";
+
+    /// <summary>全局快捷键：显示主窗口（形如 <c>Ctrl+Alt+H</c>）。</summary>
+    public string HotkeyShowWindow { get; set; } = "Ctrl+Alt+H";
+
+    /// <summary>全局快捷键：启动 / 停止当前游戏（形如 <c>Ctrl+Alt+G</c>）。</summary>
+    public string HotkeyToggleGame { get; set; } = "Ctrl+Alt+G";
+
+    /// <summary>主页横幅显示的昵称；留空则只显示时段问候。</summary>
+    public string HomeGreetingName { get; set; } = string.Empty;
+
+    /// <summary>主页横幅自定义问候语；留空则按时段自动问候。</summary>
+    public string HomeGreetingText { get; set; } = string.Empty;
+
     /// <summary>
     /// 卡片 / 按钮等圆角的缩放倍率（0.5-1.6）：1.0 为默认圆角，调小更方正、调大更圆润。
     /// 胶囊（1000）不跟着变，保持正圆端。
@@ -276,6 +394,13 @@ public sealed class Settings
     /// <summary>联机用的本地自定义昵称，留空表示还没设置。</summary>
     public string Nickname { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 联机反作弊校验（默认关闭）。开启后启动游戏前会做一次只读环境扫描（游戏目录可疑文件、
+    /// 修改器/作弊工具进程与窗口、调试驱动、已知监听端口），结果随 HMOL 会话文件做签名写入；
+    /// 联机补丁同样开启反作弊时读取这些结果，检测到外挂就会拦截开局。只在本机读取，不上传。
+    /// </summary>
+    public bool MultiplayerAntiCheat { get; set; }
+
     /// <summary>主页背景。</summary>
     public BackgroundSettings Background { get; set; } = new();
 
@@ -296,6 +421,48 @@ public sealed class Settings
 
     /// <summary>是否开启节日特效（主窗口的节日装饰与主页底部的节日提示气泡）。默认开启。</summary>
     public bool FestivalEffectsEnabled { get; set; } = true;
+
+    /// <summary>启动游戏前是否自动备份当前实例的存档与对局记录。默认开启。</summary>
+    public bool AutoBackupSavesOnLaunch { get; set; } = true;
+
+    /// <summary>自动 / 手动备份存档时保留的最近份数（1-50）。</summary>
+    public int SaveBackupKeepCount
+    {
+        get => _saveBackupKeepCount;
+        set => _saveBackupKeepCount = Math.Clamp(value, 1, 50);
+    }
+
+    private int _saveBackupKeepCount = 10;
+
+    /// <summary>游戏退出时是否在托盘弹出提示（窗口不在前台时尤其有用）。默认开启。</summary>
+    public bool NotifyOnGameExit { get; set; } = true;
+
+    /// <summary>是否启用全局快捷键：Ctrl+Alt+H 显示主窗口，Ctrl+Alt+G 启动 / 停止当前实例游戏。默认开启。</summary>
+    public bool EnableGlobalHotkeys { get; set; } = true;
+
+    /// <summary>游戏实例列表的排序方式：default（当前实例优先）/ recent（最近启动）/ name（按名称）/ manual（自定义顺序）。</summary>
+    public string InstanceSortMode { get; set; } = "default";
+
+    /// <summary>自定义排序模式下的实例顺序（实例 Id 列表）；新实例与未记录的实例按默认顺序排在其后。</summary>
+    public List<string> InstanceManualOrder { get; set; } = [];
+
+    /// <summary>上次关闭时记住的主窗口位置与大小；首次运行或位置失效时不恢复。</summary>
+    public WindowPlacementSettings WindowPlacement { get; set; } = new();
+
+    /// <summary>启动游戏后启动器窗口的处理方式：不处理 / 最小化 / 收起到托盘。</summary>
+    public LaunchWindowBehavior AfterLaunchWindowBehavior { get; set; } = LaunchWindowBehavior.None;
+
+    /// <summary>启动游戏后若自动最小化或收起，游戏退出时自动恢复窗口。默认开启。</summary>
+    public bool RestoreWindowAfterGameExit { get; set; } = true;
+
+    /// <summary>手动清理旧日志时保留最近多少天的日志（0 表示全部清理）。</summary>
+    public int LogRetentionDays
+    {
+        get => _logRetentionDays;
+        set => _logRetentionDays = Math.Clamp(value, 0, 3650);
+    }
+
+    private int _logRetentionDays = 30;
 
     /// <summary>主页小组件（日历 / 天气 / 常用网站）的显隐。</summary>
     public HomeWidgetSettings HomeWidgets { get; set; } = new();

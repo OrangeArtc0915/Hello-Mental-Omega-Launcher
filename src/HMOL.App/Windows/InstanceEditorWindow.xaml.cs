@@ -33,6 +33,12 @@ public partial class InstanceEditorWindow : Window
     /// <summary>本实例是否开启版本隔离。</summary>
     private bool _isolationEnabled;
 
+    /// <summary>自动识别出游戏类型时显示在目录状态里的一句说明。</summary>
+    private string _autoDetectedKindNote = string.Empty;
+
+    /// <summary>新建时的模板下拉项。</summary>
+    private sealed record TemplateOption(string Display, InstanceTemplate? Template);
+
     /// <summary>一行版本：一个可执行文件 + 用户给它起的名字（存在 NameBox 里）。</summary>
     private sealed record VersionRow(TextBox NameBox, string Executable);
 
@@ -49,11 +55,14 @@ public partial class InstanceEditorWindow : Window
 
         if (instance is not null)
         {
+            // 先落类型与隔离开关：后面给文本框赋值会触发目录校验 / 自动识别，不能先用默认类型去判断
+            _kind = instance.Kind;
+            _isolationEnabled = instance.IsolationEnabled;
+
             TxtName.Text = instance.Name;
             TxtGameDir.Text = instance.GameDir;
             TxtNote.Text = instance.Note;
-            _kind = instance.Kind;
-            _isolationEnabled = instance.IsolationEnabled;
+            TxtTags.Text = string.Join("、", instance.Tags);
 
             if (instance.Versions.Count > 1)
             {
@@ -77,6 +86,59 @@ public partial class InstanceEditorWindow : Window
         UpdateKindButtons();
         RefreshSharedDir();
         RefreshIsolation();
+
+        if (!isEdit)
+        {
+            PanTemplate.Visibility = Visibility.Visible;
+            BuildTemplateOptions();
+        }
+
+        Validate();
+    }
+
+    private void BuildTemplateOptions()
+    {
+        var options = new List<TemplateOption> { new(Loc.T("不使用模板"), null) };
+        options.AddRange(InstanceTemplateService.All().Select(template => new TemplateOption(
+            template.BuiltIn ? Loc.F("{0}（内置）", template.Name) : Loc.F("{0}（自定义）", template.Name),
+            template)));
+
+        CmbTemplate.ItemsSource = options;
+        CmbTemplate.SelectedIndex = 0;
+    }
+
+    private void OnTemplateChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CmbTemplate?.SelectedItem is not TemplateOption { Template: not null } option) return;
+
+        ApplyTemplate(option.Template);
+    }
+
+    /// <summary>把模板里的默认值填入表单（之后用户仍可继续改）。</summary>
+    private void ApplyTemplate(InstanceTemplate template)
+    {
+        _kind = template.Kind;
+        UpdateKindButtons();
+        _autoDetectedKindNote = string.Empty;
+
+        _isolationEnabled = template.IsolationEnabled;
+        RefreshIsolation();
+
+        if (string.IsNullOrWhiteSpace(TxtNote.Text) && !string.IsNullOrWhiteSpace(template.Note))
+            TxtNote.Text = template.Note;
+
+        if (template.Tags.Count > 0)
+        {
+            var merged = GameInstance.ParseTags(string.Join("、",
+                GameInstance.ParseTags(TxtTags.Text).Concat(template.Tags)));
+            TxtTags.Text = string.Join("、", merged);
+        }
+
+        HasTemplateLaunchOptions = true;
+        TemplateRunAsAdmin = template.RunAsAdmin;
+        TemplatePreferHighPerformanceGpu = template.PreferHighPerformanceGpu;
+        TemplatePriority = template.ProcessPriority;
+
         Validate();
     }
 
@@ -88,6 +150,9 @@ public partial class InstanceEditorWindow : Window
 
     /// <summary>用户填写的备注。</summary>
     public string InstanceNote { get; private set; } = string.Empty;
+
+    /// <summary>用户填写的标签（已去空、去重）。</summary>
+    public IReadOnlyList<string> InstanceTags { get; private set; } = [];
 
     /// <summary>用户选定的游戏类型。</summary>
     public GameKind Kind => _kind;
@@ -101,11 +166,42 @@ public partial class InstanceEditorWindow : Window
     /// <summary>用户是否选择开启版本隔离。</summary>
     public bool IsolationEnabled => _isolationEnabled;
 
+    /// <summary>新建时选了带启动选项的模板：创建完成后由调用方补写启动选项。</summary>
+    public bool HasTemplateLaunchOptions { get; private set; }
+
+    public bool TemplateRunAsAdmin { get; private set; }
+
+    public bool TemplatePreferHighPerformanceGpu { get; private set; }
+
+    public string TemplatePriority { get; private set; } = "Normal";
+
     private void OnNameChanged(object sender, TextChangedEventArgs e) => Validate();
 
-    private void OnGameDirChanged(object sender, TextChangedEventArgs e) => Validate();
+    private void OnGameDirChanged(object sender, TextChangedEventArgs e)
+    {
+        TryAutoDetectKind();
+        Validate();
+    }
 
     private void OnExecutableChanged(object sender, TextChangedEventArgs e) => Validate();
+
+    /// <summary>按目录特征自动识别游戏类型：只有当前选中的类型对这个目录不成立时才自动切换。</summary>
+    private void TryAutoDetectKind()
+    {
+        var directory = GameLocator.NormalizePath(TxtGameDir.Text);
+        _autoDetectedKindNote = string.Empty;
+
+        if (directory.Length == 0 || !Directory.Exists(directory)) return;
+
+        var detected = GameLocator.DetectKind(directory);
+        if (detected is null || detected.Value == _kind) return;
+
+        if (_kind != GameKind.Other && GameLocator.IsGameDirectory(directory, _kind, null)) return;
+
+        _kind = detected.Value;
+        _autoDetectedKindNote = Loc.F("已根据目录特征自动选择游戏类型：{0}。", GameKinds.DisplayName(detected.Value));
+        UpdateKindButtons();
+    }
 
     private void OnKindClick(object sender, RoutedEventArgs e)
     {
@@ -113,6 +209,7 @@ public partial class InstanceEditorWindow : Window
         if (!Enum.TryParse<GameKind>(tag, out var kind)) return;
 
         _kind = kind;
+        _autoDetectedKindNote = string.Empty;
         UpdateKindButtons();
         Validate();
     }
@@ -385,6 +482,7 @@ public partial class InstanceEditorWindow : Window
         InstanceName = TxtName.Text.Trim();
         GameDirectory = GameLocator.NormalizePath(TxtGameDir.Text);
         InstanceNote = TxtNote.Text?.Trim() ?? string.Empty;
+        InstanceTags = GameInstance.ParseTags(TxtTags.Text);
 
         if (_versionMode)
         {
@@ -544,6 +642,11 @@ public partial class InstanceEditorWindow : Window
         {
             state = Loc.F("已找到主程序：{0}", Path.GetFileName(resolved));
             tone = "Status.Success";
+        }
+
+        if (_autoDetectedKindNote.Length > 0)
+        {
+            state += "\n" + _autoDetectedKindNote;
         }
 
         // 目录已被别的实例占用：讲清隔离 / 共用关系，免得以为互不影响

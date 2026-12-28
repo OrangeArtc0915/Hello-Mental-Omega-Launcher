@@ -125,15 +125,19 @@ public partial class App : Application
         // 注册表里的自启项指向旧路径（程序被挪过目录）时顺手改正，已经正确就一个字节都不动
         AutoStartManager.RepairIfStale();
 
-        // 日志目录不无限增长：超过 30 天的日志在启动时顺手清掉
-        Log.Cleanup(30);
-
         // 下面全是本地初始化：读配置、铺主题与字体资源、读联机配置、扫扩展目录。
         // 既不联网也不建窗口，正好塞进等门锁的这段时间里并行完成。
         ThemeService.Initialize(SettingsStore.Current.ThemeMode, SettingsStore.Current.Accent);
 
+        // 日志目录不无限增长：按高级设置里的保留天数清理旧日志（0 表示不自动清理）
+        var logKeepDays = SettingsStore.Current.LogRetentionDays;
+        if (logKeepDays > 0) Log.Cleanup(logKeepDays);
+
         // 字体与圆角也走资源覆盖：界面用 DynamicResource 引用，改设置时能实时生效
         AppearanceService.Apply();
+
+        // 按时间自动切换明暗主题：开着定时就在启动时先落到当前时段该有的明暗
+        ThemeScheduleService.Start();
 
         MultiplayerSettingsStore.Load();
 
@@ -142,6 +146,14 @@ public partial class App : Application
         // 真正渲染在主页 / 设置页进入时再各取一次快照。
         ExtensionIcons.RegisterAvailable(SvgIconLoader.AvailableKeys());
         ExtensionStore.Reload();
+
+        // 未处理异常写进日志并提示，不让界面直接崩掉；必须在任何窗口创建前挂好
+        DispatcherUnhandledException += OnUnhandledException;
+
+        // 门锁联网校验还在后台跑，先把主窗口对象创建出来（真正显示仍在放行之后）：
+        // XAML 加载与本地外观初始化可以和等网络的时间重叠，启动更快。
+        var window = new MainWindow();
+        MainWindow = window;
 
         // 门锁（严格模式）：必须联网校验通过才放行——读到 false 拦住，**读不到（断网 / 被墙 / 超时）也拦住**。
         // 读不到时会自动再试一轮，最坏等待 = 轮数 × 单次超时（见 SurviveGate.Verify）。
@@ -156,15 +168,9 @@ public partial class App : Application
 
         Log.Info(Loc.T("门锁校验通过，继续启动"));
 
-        // 未处理异常写进日志并提示，不让界面直接崩掉
-        DispatcherUnhandledException += OnUnhandledException;
-
 #if DEBUG
         SelfCheck.Run();
 #endif
-
-        var window = new MainWindow();
-        MainWindow = window;
 
         // 托盘先建好：自启模式全靠它把主窗口叫出来
         InitializeTray(window);
@@ -264,6 +270,7 @@ public partial class App : Application
             TrayAvailable = true;
 
             MultiplayerHub.StateChanged += OnMultiplayerStateChanged;
+            GameSessionHub.GameExited += OnGameExited;
 
             // 换语言后托盘菜单与悬浮提示也要跟着换：菜单项文案在构建时取一次，重建最省事（菜单很小）
             Loc.Changed += OnLanguageChanged;
@@ -293,11 +300,15 @@ public partial class App : Application
         var toggle = new MenuItem { Header = Loc.T("连接联机") };
         toggle.Click += async (_, _) => await ToggleMultiplayerAsync(window);
 
+        // 最近启动过的实例：托盘直接启动，不必先打开主窗口再切换当前实例
+        var recent = new MenuItem { Header = Loc.T("最近实例") };
+
         var exit = new MenuItem { Header = Loc.T("退出程序") };
         exit.Click += (_, _) => window.RequestExit();
 
         menu.Items.Add(show);
         menu.Items.Add(launch);
+        menu.Items.Add(recent);
         menu.Items.Add(toggle);
         menu.Items.Add(new Separator());
         menu.Items.Add(exit);
@@ -319,6 +330,8 @@ public partial class App : Application
 
             // 没有实例可启动，或者实例目录已经不可用时，别给一个点了只会报错的项
             launch.IsEnabled = running || instance is { IsValid: true };
+
+            BuildRecentInstanceMenu(recent, window);
         };
 
         return menu;
@@ -341,11 +354,8 @@ public partial class App : Application
 
         if (instance.HasMultipleVersions) ShowMainWindow(window);
 
-        var (started, error) = await GameSessionHub.TryLaunchPickedAsync(window, instance);
-        if (started || error is null) return;
-
-        // 托盘回调不一定带 WPF 同步上下文，弹窗切回界面线程再弹
-        window.Dispatcher.Invoke(() => ChoiceWindow.Warn(window, Loc.T("启动游戏"), error));
+        // 启动失败时由 LaunchFailed 事件弹出自动诊断窗口，这里不再重复提示
+        await GameSessionHub.TryLaunchPickedAsync(window, instance);
     }
 
     /// <summary>
@@ -415,7 +425,76 @@ public partial class App : Application
         }
     }
 
+    private static void BuildRecentInstanceMenu(MenuItem menu, MainWindow window)
+    {
+        menu.Items.Clear();
+
+        var recent = InstanceManager.All
+            .Where(instance => instance.LastLaunchedAt is not null)
+            .OrderByDescending(instance => instance.LastLaunchedAt)
+            .Take(5)
+            .ToList();
+
+        if (recent.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = Loc.T("还没有启动过的实例"), IsEnabled = false });
+            return;
+        }
+
+        foreach (var instance in recent)
+        {
+            var captured = instance;
+            var item = new MenuItem { Header = captured.Name };
+
+            item.Click += async (_, _) =>
+            {
+                if (GameSessionHub.IsRunning)
+                {
+                    ShowMainWindow(window);
+                    window.Dispatcher.Invoke(() => ChoiceWindow.Info(window, Loc.T("最近实例"),
+                        Loc.T("游戏已经在运行中，请先停止当前游戏。")));
+                    return;
+                }
+
+                InstanceStore.SetCurrent(captured);
+
+                if (captured.HasMultipleVersions) ShowMainWindow(window);
+
+                await GameSessionHub.TryLaunchPickedAsync(window, captured);
+            };
+
+            menu.Items.Add(item);
+        }
+    }
+
     private void OnMultiplayerStateChanged() => UpdateTrayTooltip();
+
+    /// <summary>游戏退出提醒：窗口不在前台时通过托盘气泡告知本次游玩时长。</summary>
+    private void OnGameExited(GameInstance instance, int? code, TimeSpan duration)
+    {
+        if (!SettingsStore.Current.NotifyOnGameExit) return;
+
+        try
+        {
+            var minutes = (int)duration.TotalMinutes;
+            var lengthText = minutes >= 60
+                ? Loc.F("{0} 小时 {1} 分钟", minutes / 60, minutes % 60)
+                : minutes >= 1
+                    ? Loc.F("{0} 分钟", minutes)
+                    : Loc.T("不足 1 分钟");
+
+            var text = Loc.F("本次游玩 {0}。", lengthText);
+            var tray = _tray;
+            if (tray is null) return;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                tray.ShowBalloon(Loc.F("游戏已退出 · {0}", instance.Name), text)));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(Loc.F("显示游戏退出提示失败：{0}", ex.Message));
+        }
+    }
 
     /// <summary>换语言：重建托盘菜单（菜单项文案是构建时取的，改不回去）并刷新悬浮提示。</summary>
     private void OnLanguageChanged() => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
@@ -464,7 +543,7 @@ public partial class App : Application
         Paths.Init();
         SettingsStore.Load();
 
-        Logger = new Logger(Paths.Log, MaxLogFileSize, MaxLogFileCount, LogLevel.Debug);
+        Logger = new Logger(Paths.Log, MaxLogFileSize, MaxLogFileCount, SettingsStore.Current.LogMinLevel);
         Log.Init(Logger);
 
         // 界面语言：日志、门锁、实例与界面文案都要查表，必须紧跟日志就绪之后初始化
@@ -564,6 +643,12 @@ public partial class App : Application
         Shutdown();
     }
 
+    /// <summary>设置页改日志级别后立即生效（无需重启）。</summary>
+    public static void ApplyLogLevel()
+    {
+        if (Logger is not null) Logger.MinLevel = SettingsStore.Current.LogMinLevel;
+    }
+
     /// <summary>
     /// 供「导入配置」这类需要重建界面的操作调用：重启启动器，让新配置完整生效。
     /// </summary>
@@ -576,6 +661,7 @@ public partial class App : Application
     {
         // 先把联机侧收干净（断开引擎、停守护、关 HUD 与文件接收、停自建节点）
         MultiplayerHub.StateChanged -= OnMultiplayerStateChanged;
+        GameSessionHub.GameExited -= OnGameExited;
         MultiplayerHub.Shutdown();
 
         try { _tray?.Dispose(); }
@@ -584,6 +670,8 @@ public partial class App : Application
         _tray = null;
         _trayMenu = null;
         TrayAvailable = false;
+
+        ThemeScheduleService.Stop();
 
         // 先停背景音乐再落盘：停播会释放媒体文件句柄
         BgmPlayer.Shutdown();

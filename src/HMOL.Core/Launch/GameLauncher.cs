@@ -18,7 +18,8 @@ public static class GameLauncher
     /// 没指定才按 <paramref name="kind"/> 的默认主程序名顺序探测。
     /// </summary>
     public static bool TryLaunch(string? gameDirectory, GameKind kind, string? executableOverride,
-        out GameProcessSession? session, out string? error)
+        out GameProcessSession? session, out string? error,
+        bool runAsAdmin = false, string? processPriority = null, bool preferHighPerformanceGpu = false)
     {
         session = null;
         error = null;
@@ -56,16 +57,21 @@ public static class GameLauncher
 
         try
         {
+            LaunchOptionsService.ApplyGpuPreference(executable, preferHighPerformanceGpu);
+
             // TODO：未显式指定 StandardOutputEncoding。旧版用 Popen 不重定向输出，无法参考；
             // 若实际日志出现乱码，需要按系统控制台代码页（中文 Windows 通常是 GBK）再指定编码。
+            // 管理员运行需要 UseShellExecute + runas，此时无法重定向标准输出，日志捕获会自动关闭。
             var startInfo = new ProcessStartInfo(executable)
             {
-                UseShellExecute = false,
+                UseShellExecute = runAsAdmin,
                 WorkingDirectory = Path.GetDirectoryName(executable) ?? gameDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
+                RedirectStandardOutput = !runAsAdmin,
+                RedirectStandardError = !runAsAdmin,
                 CreateNoWindow = false
             };
+
+            if (runAsAdmin) startInfo.Verb = "runas";
 
             var process = Process.Start(startInfo);
             if (process is null)
@@ -74,7 +80,8 @@ public static class GameLauncher
                 return false;
             }
 
-            session = new GameProcessSession(process) { ExecutablePath = executable };
+            LaunchOptionsService.ApplyPriority(process, processPriority);
+            session = new GameProcessSession(process, captureOutput: !runAsAdmin) { ExecutablePath = executable };
             Log.Info(Loc.F("已启动游戏：{0}", executable));
 
             return true;

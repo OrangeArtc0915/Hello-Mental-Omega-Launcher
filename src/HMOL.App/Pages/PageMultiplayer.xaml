@@ -101,7 +101,6 @@
         <c:PageHeader x:Name="HeaderMultiplayer"
                       Grid.Row="0"
                       Title="{loc:T '联机'}"
-                      Subtitle="{loc:T '选方案与节点建房，队友按同样的房间名加入；大厅里可以互相发现、邀请与聊天'}"
                       Icon="lucide/network" />
 
         <!-- 提示条 -->
@@ -237,7 +236,7 @@
                                   Content="{loc:T '只显示本房间的对端'}" />
                         <TextBlock Style="{StaticResource MpHint}"
                                    Margin="0,6,0,0"
-                                   Text="{loc:T '公共 n2n 节点（小组名固定为 fox）不隔离房间，同一个小组里可能混着别的房间的人。勾上之后只显示在本房间里露过面的对端——但注意：不使用 HMOL 房间协议的其它启动器会被一并隐藏，想和它们联机就别勾（EasyTier 与自定义节点本来就不会混进外人，勾不勾都一样）。'}" />
+                                   Text="{loc:T '公共 n2n 节点不隔离房间；勾选后只显示本房间里的对端，但会隐藏其它启动器的玩家。'}" />
 
                         <TextBlock Style="{StaticResource MpSection}" Text="{loc:T '虚拟 IP 模式'}" />
                         <StackPanel Margin="0,6,0,0" Orientation="Horizontal">
@@ -294,7 +293,7 @@
                     <StackPanel>
                         <TextBlock Style="{StaticResource MpHint}"
                                    Margin="0,0,0,6"
-                                   Text="{loc:T 'MO 局域网大厅的 TCP 端口，默认 1233。房主监听、客机加入、樱花隧道映射都用它，所以队友要填同一个值；走底部直连地址框时不看这里（那里填的端口优先）。'}" />
+                                   Text="{loc:T '局域网大厅 TCP 端口，默认 1233；房主和队友需填同一个值。'}" />
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />

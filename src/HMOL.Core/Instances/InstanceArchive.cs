@@ -49,6 +49,30 @@ public sealed class InstanceArchiveInfo
 
     /// <summary>多版本列表（旧归档里没有这个字段时为空）。</summary>
     [JsonPropertyName("versions")] public List<InstanceVersion>? Versions { get; set; }
+
+    /// <summary>实例备注（旧归档没有这个字段时为空）。</summary>
+    [JsonPropertyName("note")] public string Note { get; set; } = string.Empty;
+
+    /// <summary>实例标签（旧归档没有这个字段时为空）。</summary>
+    [JsonPropertyName("tags")] public List<string>? Tags { get; set; }
+
+    /// <summary>是否置顶。</summary>
+    [JsonPropertyName("pinned")] public bool Pinned { get; set; }
+
+    [JsonPropertyName("run_as_admin")] public bool RunAsAdmin { get; set; }
+
+    [JsonPropertyName("prefer_high_performance_gpu")] public bool PreferHighPerformanceGpu { get; set; }
+
+    [JsonPropertyName("process_priority")] public string ProcessPriority { get; set; } = "Normal";
+
+    /// <summary>导入后是否恢复版本隔离（开启时用解压出的文件新建一份隔离目录）。</summary>
+    [JsonPropertyName("isolation_enabled")] public bool IsolationEnabled { get; set; }
+
+    /// <summary>
+    /// 导出者锁定的设置项（见 <see cref="InstanceLockKinds"/>）。导出时可以勾选，
+    /// 导入后为硬锁；旧归档没有这个字段时为空（不锁定任何设置）。
+    /// </summary>
+    [JsonPropertyName("locked_settings")] public List<string>? LockedSettings { get; set; }
 }
 
 /// <summary>
@@ -65,6 +89,9 @@ public static class InstanceArchive
 
     /// <summary>读写缓冲（导出打包与导入搬移共用）。</summary>
     private const int CopyBufferSize = 1024 * 1024;
+
+    /// <summary>FileStream 内部缓冲：外部已经有 1MB 缓冲，内部开小一点，避免每个文件都分配两块 1MB。</summary>
+    private const int StreamBufferSize = 64 * 1024;
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -85,7 +112,7 @@ public static class InstanceArchive
     /// </summary>
     public static InstanceResult Export(GameInstance instance, string exportPath,
         CompressionLevel level = CompressionLevel.Optimal, IProgress<ProgressSample>? progress = null,
-        CancellationToken token = default)
+        CancellationToken token = default, IReadOnlyCollection<string>? lockedSettings = null)
     {
         if (instance is null) return new InstanceResult(false, Loc.T("实例不存在"));
 
@@ -135,7 +162,16 @@ public static class InstanceArchive
                 {
                     Name = item.Name,
                     Executable = item.Executable
-                })]
+                })],
+                Note = instance.Note,
+                Tags = instance.Tags.ToList(),
+                Pinned = instance.Pinned,
+                RunAsAdmin = instance.RunAsAdmin,
+                PreferHighPerformanceGpu = instance.PreferHighPerformanceGpu,
+                ProcessPriority = instance.ProcessPriority,
+                IsolationEnabled = instance.IsolationEnabled,
+                // 本次导出显式传入的锁定项优先；未传入时沿用实例原有的锁定项
+                LockedSettings = InstanceLockKinds.Normalize(lockedSettings ?? instance.LockedSettings)
             };
 
             if (File.Exists(partial)) File.Delete(partial);
@@ -187,7 +223,7 @@ public static class InstanceArchive
                     try
                     {
                         using var source = new FileStream(file.Full, FileMode.Open, FileAccess.Read, FileShare.Read,
-                            CopyBufferSize, FileOptions.SequentialScan);
+                            StreamBufferSize, FileOptions.SequentialScan);
                         using var destination = entry.Open();
 
                         int read;
@@ -217,9 +253,14 @@ public static class InstanceArchive
 
             var sizeText = BackupService.FormatSize(new FileInfo(target).Length);
 
+            var lockNote = info.LockedSettings.Count == 0
+                ? string.Empty
+                : Loc.F("\n\n已锁定设置：{0}（导入后无法关闭）", InstanceLockKinds.Describe(info.LockedSettings));
+
             return new InstanceResult(true,
                 Loc.F("实例「{0}」已导出到：\n{1}\n\n", instance.Name, target) +
-                Loc.F("源文件：{0} 个（{1}）\n压缩包：{2}", files.Count, BackupService.FormatSize(totalSize), sizeText));
+                Loc.F("源文件：{0} 个（{1}）\n压缩包：{2}", files.Count, BackupService.FormatSize(totalSize), sizeText) +
+                lockNote);
         }
         catch (OperationCanceledException)
         {
@@ -365,11 +406,32 @@ public static class InstanceArchive
                 {
                     Name = item.Name,
                     Executable = item.Executable
-                })]
+                })],
+                // 启动器侧的配置跟着一起还原（旧归档没有这些字段时保持默认值）
+                Note = (info.Note ?? string.Empty).Trim(),
+                Tags = info.Tags ?? [],
+                Pinned = info.Pinned,
+                RunAsAdmin = info.RunAsAdmin,
+                PreferHighPerformanceGpu = info.PreferHighPerformanceGpu,
+                ProcessPriority = Launch.LaunchOptionsService.NormalizePriority(info.ProcessPriority),
+                LockedSettings = InstanceLockKinds.Normalize(info.LockedSettings)
             };
 
             instance.InstalledPackages = info.InstalledPackages;
             instance.MigrateLegacyPackages();
+
+            var isolationNote = string.Empty;
+            if (info.IsolationEnabled)
+            {
+                instance.IsolationEnabled = true;
+
+                if (!IsolationService.EnsureProfile(instance, out var isolationError))
+                {
+                    instance.IsolationEnabled = false;
+                    isolationNote = Loc.F("\n版本隔离开启失败，已按未隔离导入：{0}", isolationError);
+                    Log.Warn(Loc.F("导入实例时创建隔离目录失败：{0}（{1}）", name, isolationError));
+                }
+            }
 
             InstanceManager.EnsureDirectories(instance);
             InstanceStore.Upsert(instance);
@@ -377,9 +439,16 @@ public static class InstanceArchive
 
             Log.Info(Loc.F("实例「{0}」导入成功，共 {1} 个文件 → {2}", name, summary.Total, instanceDirectory));
 
+            var lockNote = instance.LockedSettings.Count == 0
+                ? string.Empty
+                : Loc.F("\n该实例已锁定设置：{0}（无法在本机关闭）", InstanceLockKinds.Describe(instance.LockedSettings));
+            if (instance.LockedSettings.Count > 0)
+                Log.Info(Loc.F("导入的实例「{0}」带有锁定设置：{1}", name, string.Join(",", instance.LockedSettings)));
+
             return (new InstanceResult(true,
                 Loc.F("实例「{0}」导入成功", name) +
-                (summary.Failed > 0 ? Loc.F("\n（其中 {0} 个文件复制失败）", summary.Failed) : string.Empty)), id);
+                (summary.Failed > 0 ? Loc.F("\n（其中 {0} 个文件复制失败）", summary.Failed) : string.Empty) +
+                isolationNote + lockNote), id);
         }
         catch (OperationCanceledException)
         {

@@ -10,7 +10,9 @@ using HMOL.App.Controls;
 using HMOL.App.Controls.Svg;
 using HMOL.App.Services;
 using HMOL.App.Windows;
+using HMOL.Core.App;
 using HMOL.Core.Backup;
+using HMOL.Core.Diagnostics;
 using HMOL.Core.Games;
 using HMOL.Core.Instances;
 using HMOL.Core.IO;
@@ -23,15 +25,33 @@ namespace HMOL.App.Pages;
 /// <summary>实例卡片的数据。体积要后台算，所以只有它带变更通知。</summary>
 public sealed class InstanceCardItem : INotifyPropertyChanged
 {
-    private string _sizeText = Loc.T("占用体积：计算中…");
+    private string _sizeText = Loc.T("占用体积：—");
 
     public InstanceCardItem(GameInstance instance)
     {
         Instance = instance;
         IconImage = GameIconProvider.Resolve(instance);
+        QuickHealth = GameHealthService.QuickCheck(instance);
     }
 
     public GameInstance Instance { get; }
+
+    /// <summary>快速体检结果（卡片上的健康标识，点击可跳到体检页做完整检查）。</summary>
+    public HealthLevel QuickHealth { get; }
+
+    public string HealthLabel => QuickHealth switch
+    {
+        HealthLevel.Fail => Loc.T("体检异常"),
+        HealthLevel.Warn => Loc.T("体检提醒"),
+        _ => Loc.T("体检")
+    };
+
+    public ButtonTone HealthTone => QuickHealth switch
+    {
+        HealthLevel.Fail => ButtonTone.Danger,
+        HealthLevel.Warn => ButtonTone.Outline,
+        _ => ButtonTone.Plain
+    };
 
     /// <summary>卡片图标：按游戏类型取（心灵终结 / 原版 / 尤复 / 其它 Mod 的主程序图标）。</summary>
     public ImageSource? IconImage { get; }
@@ -61,9 +81,23 @@ public sealed class InstanceCardItem : INotifyPropertyChanged
 
     public bool HasNote => !string.IsNullOrWhiteSpace(Instance.Note);
 
+    public bool Pinned => Instance.Pinned;
+
+    public string TagSummary => Instance.TagsDisplay;
+
+    public bool HasTags => Instance.Tags.Count > 0;
+
+    /// <summary>实例是否被导出者锁定为强制开启反作弊（卡片上显示锁定标识）。</summary>
+    public bool IsAntiCheatLocked => Instance.IsAntiCheatLocked;
+
     public bool IsValid => Instance.IsValid;
 
     public bool IsCurrent => ReferenceEquals(Instance, InstanceStore.Current);
+
+    /// <summary>自定义排序模式下才显示左移 / 右移按钮。</summary>
+    public Visibility MoveVisibility => string.Equals(SettingsStore.Current.InstanceSortMode, "manual", StringComparison.OrdinalIgnoreCase)
+        ? Visibility.Visible
+        : Visibility.Collapsed;
 
     public string SizeText
     {
@@ -75,43 +109,29 @@ public sealed class InstanceCardItem : INotifyPropertyChanged
         }
     }
 
-    public event PropertyChangedEventHandler? PropertyChanged;
-}
-
-/// <summary>备份列表里的一行。列表每次刷新整体重建，选中态由重建时带入。</summary>
-public sealed class BackupRowItem
-{
-    public BackupRowItem(BackupEntry entry, bool isSelected)
-    {
-        Entry = entry;
-        IsSelected = isSelected;
-    }
-
-    public BackupEntry Entry { get; }
-
-    public bool IsSelected { get; }
-
-    public string Title => Entry.Kind == BackupKind.Original ? Loc.T("原版游戏（MO）") : Entry.Name;
-
-    public string KindText => Entry.KindText;
-
-    public string Icon => Entry.Kind == BackupKind.Original ? "lucide/file-box" : "lucide/save";
-
-    public string Detail
+    public string PlayStatsText
     {
         get
         {
-            var created = Entry.CreatedAt is null ? Loc.T("时间未知") : Entry.CreatedAt.Value.ToString("yyyy-MM-dd HH:mm");
-            var source = string.IsNullOrWhiteSpace(Entry.SourceInstance) ? string.Empty : Loc.F(" · 来源：{0}", Entry.SourceInstance);
+            if (Instance.PlayCount <= 0) return Loc.T("还没有启动记录");
 
-            return Loc.F("{0} 个文件 · {1} · {2}{3}", Entry.FileCount, BackupService.FormatSize(Entry.SizeBytes), created, source);
+            var seconds = Math.Max(0, Instance.PlaySeconds);
+            var duration = seconds >= 3600
+                ? Loc.F("{0} 小时 {1} 分钟", seconds / 3600, seconds % 3600 / 60)
+                : seconds >= 60
+                    ? Loc.F("{0} 分钟", seconds / 60)
+                    : Loc.T("不足 1 分钟");
+
+            return Loc.F("已启动 {0} 次 · 累计游玩 {1}", Instance.PlayCount, duration);
         }
     }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 /// <summary>
-/// 实例页：实例的增删改查、导入导出、启动，以及备份 / 还原区块。
-/// 所有落盘动作都走 <see cref="InstanceManager"/> 与 <see cref="BackupService"/>。
+/// 实例页（实例列表）：实例的增删改查、导入导出与启动。
+/// 所有落盘动作都走 <see cref="InstanceManager"/>。
 /// </summary>
 public partial class PageInstances : LauncherPage
 {
@@ -119,23 +139,26 @@ public partial class PageInstances : LauncherPage
     private readonly PageAnimator _anim = new("inst:");
 
     private List<InstanceCardItem> _items = [];
-    private List<BackupRowItem> _backupRows = [];
-    private BackupRowItem? _selectedBackup;
 
     private bool _subscribed;
 
     /// <summary>实例筛选关键词（空串表示不过滤），同时匹配实例名与游戏目录。</summary>
     private string _filter = string.Empty;
 
+    /// <summary>填充排序下拉框时挡掉 SelectionChanged。</summary>
+    private bool _suppressSortChanged = true;
+
+    private sealed record InstanceSortOption(string Value, string Display);
+
     public PageInstances()
     {
         InitializeComponent();
 
-        // 入场计划：页头 → 实例列表（或空态）→ 备份卡（自上而下，组内 40ms 一档，总时长 < 500ms）
+        // 入场计划：页头 → 实例列表（或空态），组内 40ms 一档
         _anim.Group(0, HeaderInstances);
-        _anim.Group(40, PanInstances, CardEmpty);
-        _anim.Group(120, CardBackup);
+        _anim.Group(40, ScrollInstances, CardEmpty, CardNoMatch);
 
+        BuildSortOptions();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
 
@@ -144,8 +167,54 @@ public partial class PageInstances : LauncherPage
 
     public override void OnEnter()
     {
+        SyncSortSelection();
         RefreshAll();
         _anim.Play();
+    }
+
+    private void BuildSortOptions()
+    {
+        if (CmbSort is null) return;
+
+        _suppressSortChanged = true;
+        var options = new List<InstanceSortOption>
+        {
+            new("default", Loc.T("默认排序")),
+            new("recent", Loc.T("最近启动")),
+            new("name", Loc.T("名称")),
+            new("manual", Loc.T("自定义"))
+        };
+
+        CmbSort.ItemsSource = options;
+        CmbSort.SelectedItem = options.FirstOrDefault(item => string.Equals(item.Value, SettingsStore.Current.InstanceSortMode, StringComparison.OrdinalIgnoreCase))
+                               ?? options[0];
+        _suppressSortChanged = false;
+    }
+
+    private void SyncSortSelection()
+    {
+        if (CmbSort?.ItemsSource is not IEnumerable<InstanceSortOption> options) return;
+
+        _suppressSortChanged = true;
+        var current = SettingsStore.Current.InstanceSortMode;
+        CmbSort.SelectedItem = options.FirstOrDefault(item => string.Equals(item.Value, current, StringComparison.OrdinalIgnoreCase));
+        _suppressSortChanged = false;
+    }
+
+    private void OnSortChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSortChanged || CmbSort?.SelectedItem is not InstanceSortOption option) return;
+
+        if (string.Equals(SettingsStore.Current.InstanceSortMode, option.Value, StringComparison.OrdinalIgnoreCase)) return;
+
+        SettingsStore.Current.InstanceSortMode = option.Value;
+
+        // 第一次切到自定义排序时，按当前默认顺序生成一份初始顺序
+        if (string.Equals(option.Value, "manual", StringComparison.OrdinalIgnoreCase))
+            SettingsStore.Current.InstanceManualOrder = EnsureManualOrder();
+
+        SettingsStore.Save();
+        RefreshInstances();
     }
 
     /// <summary>离开页面：把带 <c>inst:</c> 前缀的动画全部收干净。</summary>
@@ -153,6 +222,13 @@ public partial class PageInstances : LauncherPage
 
     /// <summary>本页自己管入场动画（见 <see cref="PageAnimator"/>）。</summary>
     public override bool HandlesEnterAnimation => true;
+
+    /// <summary>作为「实例管理」的子页时换上子页标题；独立「游戏实例」页保持默认标题。</summary>
+    internal void SetEmbeddedHeader(string title, string subtitle)
+    {
+        HeaderInstances.Title = title;
+        HeaderInstances.Subtitle = subtitle;
+    }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -182,7 +258,6 @@ public partial class PageInstances : LauncherPage
     private void RefreshAll()
     {
         RefreshInstances();
-        _ = RefreshBackupsAsync();
     }
 
     // ————— 实例列表 —————
@@ -191,7 +266,7 @@ public partial class PageInstances : LauncherPage
         if (PanInstances is null) return;
 
         var instances = InstanceManager.All;
-        var matched = instances.Where(Matches).ToList();
+        var matched = SortInstances(instances.Where(Matches).ToList());
 
         _items = matched.Select(instance => new InstanceCardItem(instance)).ToList();
         PanInstances.ItemsSource = _items;
@@ -206,8 +281,95 @@ public partial class PageInstances : LauncherPage
         CardNoMatch.Visibility = noMatch ? Visibility.Visible : Visibility.Collapsed;
         if (noMatch) LabNoMatch.Text = Loc.F("没有名称或目录包含「{0}」的实例。", _filter);
 
-        UpdateBackupTarget();
         _ = RefreshSizesAsync();
+    }
+
+    /// <summary>按设置里的排序方式重排实例；默认排序把当前实例放在最前面。</summary>
+    private static List<GameInstance> SortInstances(List<GameInstance> instances)
+    {
+        var mode = (SettingsStore.Current.InstanceSortMode ?? "default").Trim().ToLowerInvariant();
+
+        return mode switch
+        {
+            "recent" => instances
+                .OrderBy(item => item.Pinned ? 0 : 1)
+                .ThenByDescending(item => item.LastLaunchedAt ?? DateTime.MinValue)
+                .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            "name" => instances
+                .OrderBy(item => item.Pinned ? 0 : 1)
+                .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            "manual" => instances
+                .OrderBy(item => item.Pinned ? 0 : 1)
+                .ThenBy(item => ManualOrderIndex(item.Id))
+                .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            _ => instances
+                .OrderBy(item => item.Pinned ? 0 : 1)
+                .ThenBy(item => ReferenceEquals(item, InstanceStore.Current) ? 0 : 1)
+                .ToList()
+        };
+    }
+
+    private static int ManualOrderIndex(string instanceId)
+    {
+        var order = SettingsStore.Current.InstanceManualOrder ?? [];
+        var index = order.FindIndex(id => string.Equals(id, instanceId, StringComparison.OrdinalIgnoreCase));
+        return index >= 0 ? index : int.MaxValue;
+    }
+
+    /// <summary>整理自定义排序清单：移除已删除的实例，新实例按默认顺序补到末尾。</summary>
+    private static List<string> EnsureManualOrder()
+    {
+        var all = InstanceManager.All;
+        var order = (SettingsStore.Current.InstanceManualOrder ?? [])
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(id => all.Any(instance => string.Equals(instance.Id, id, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        var missing = all
+            .Where(instance => !order.Contains(instance.Id, StringComparer.OrdinalIgnoreCase))
+            .OrderBy(instance => instance.Pinned ? 0 : 1)
+            .ThenBy(instance => ReferenceEquals(instance, InstanceStore.Current) ? 0 : 1)
+            .ThenBy(instance => instance.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(instance => instance.Id);
+
+        order.AddRange(missing);
+        return order;
+    }
+
+    private void OnMoveLeftClick(object sender, RoutedEventArgs e) => MoveInstance(sender, -1);
+
+    private void OnMoveRightClick(object sender, RoutedEventArgs e) => MoveInstance(sender, 1);
+
+    private void MoveInstance(object sender, int direction)
+    {
+        if (sender is not FrameworkElement { Tag: GameInstance instance }) return;
+
+        var order = EnsureManualOrder();
+        SettingsStore.Current.InstanceManualOrder = order;
+
+        var ordered = SortInstances(InstanceManager.All.ToList());
+        var index = ordered.FindIndex(item => item.Id == instance.Id);
+        var targetIndex = index + direction;
+
+        if (index < 0 || targetIndex < 0 || targetIndex >= ordered.Count) return;
+
+        var neighbor = ordered[targetIndex];
+
+        // 置顶与非置顶不允许互换，保持置顶实例始终排在前面
+        if (neighbor.Pinned != instance.Pinned) return;
+
+        var a = order.FindIndex(id => string.Equals(id, instance.Id, StringComparison.OrdinalIgnoreCase));
+        var b = order.FindIndex(id => string.Equals(id, neighbor.Id, StringComparison.OrdinalIgnoreCase));
+        if (a < 0 || b < 0) return;
+
+        (order[a], order[b]) = (order[b], order[a]);
+        SettingsStore.Current.InstanceManualOrder = order;
+        SettingsStore.Save();
+        RefreshInstances();
     }
 
     private void OnFilterChanged(object sender, TextChangedEventArgs e)
@@ -224,41 +386,57 @@ public partial class PageInstances : LauncherPage
         => _filter.Length == 0
            || instance.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)
            || instance.GameDir.Contains(_filter, StringComparison.OrdinalIgnoreCase)
-           || instance.EffectiveGameDir.Contains(_filter, StringComparison.OrdinalIgnoreCase);
+           || instance.EffectiveGameDir.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+           || instance.Tags.Any(tag => tag.Contains(_filter, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>占用体积要遍历游戏目录，放到后台算，算完逐个回填，避免卡住界面。</summary>
+    /// <summary>
+    /// 实例体积：先用内存 / 落盘缓存秒显示，再在页面可见时后台静默刷新；
+    /// 页面不可见时不做后台扫描，等真正打开实例列表再刷新。
+    /// </summary>
     private async Task RefreshSizesAsync()
     {
         var items = _items;
+        var pending = new List<InstanceCardItem>();
 
         foreach (var item in items)
         {
-            if (!ReferenceEquals(items, _items)) return;
-
-            var directory = item.GameDir;
-            if (!Directory.Exists(directory))
+            // 隔离实例统计隔离目录，未隔离实例统计原始游戏目录
+            if (!Directory.Exists(item.Instance.EffectiveGameDir))
             {
                 item.SizeText = Loc.T("占用体积：—（目录不存在）");
                 continue;
             }
 
-            long size;
-            try
-            {
-                // 走 Core 的带缓存统计：同一实例重复刷新时不会反复全量扫描
-                var id = item.Instance.Id;
-                size = await Task.Run(() => InstanceManager.GetSize(id));
-            }
-            catch (Exception ex)
-            {
-                Log.Warn(Loc.F("统计实例体积失败：{0}（{1}）", directory, ex.Message));
-                size = 0;
-            }
+            var cached = InstanceManager.GetCachedSize(item.Instance.Id);
+            if (cached is >= 0)
+                item.SizeText = Loc.F("占用体积：{0}", BackupService.FormatSize(cached.Value));
 
-            if (!ReferenceEquals(items, _items)) return;
-
-            item.SizeText = Loc.F("占用体积：{0}", BackupService.FormatSize(size));
+            pending.Add(item);
         }
+
+        if (pending.Count == 0) return;
+
+        // 页面不可见时不后台扫描大目录，打开页面后自然会再刷新一次
+        if (!IsVisible) return;
+
+        var ids = pending.Select(item => item.Instance.Id).ToList();
+        long[] sizes;
+
+        try
+        {
+            // 走 Core 的带缓存统计：同一实例重复刷新时不会反复全量扫描
+            sizes = await Task.Run(() => ids.Select(id => InstanceManager.GetSize(id)).ToArray());
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(Loc.F("统计实例体积失败：{0}", ex.Message));
+            sizes = Enumerable.Repeat(0L, pending.Count).ToArray();
+        }
+
+        if (!ReferenceEquals(items, _items)) return;
+
+        for (var i = 0; i < pending.Count; i++)
+            pending[i].SizeText = Loc.F("占用体积：{0}", BackupService.FormatSize(sizes[i]));
     }
 
     private void OnRefreshClick(object sender, RoutedEventArgs e) => RefreshAll();
@@ -271,12 +449,27 @@ public partial class PageInstances : LauncherPage
         if (dialog.ShowDialog() != true) return;
 
         var result = InstanceManager.Add(dialog.InstanceName, dialog.GameDirectory, dialog.InstanceNote,
-            dialog.Kind, dialog.Executable, dialog.Versions, dialog.IsolationEnabled);
+            dialog.Kind, dialog.Executable, dialog.Versions, dialog.IsolationEnabled, dialog.InstanceTags);
 
         if (!result.Success)
         {
             Notify(result.Message, Loc.T("新建实例"), MessageBoxImage.Warning);
             return;
+        }
+
+        // 新建时套用了带启动选项的模板：创建完成后把启动选项一并写上
+        if (dialog.HasTemplateLaunchOptions)
+        {
+            var created = InstanceManager.All.FirstOrDefault(item =>
+                string.Equals(item.Name, dialog.InstanceName, StringComparison.OrdinalIgnoreCase));
+
+            if (created is not null)
+            {
+                var options = InstanceManager.UpdateLaunchOptions(created.Id, dialog.TemplateRunAsAdmin,
+                    dialog.TemplatePreferHighPerformanceGpu, dialog.TemplatePriority);
+
+                if (!options.Success) Log.Warn(Loc.F("写入模板启动选项失败：{0}", options.Message));
+            }
         }
 
         ShowNotice(result.Message, false);
@@ -292,7 +485,7 @@ public partial class PageInstances : LauncherPage
         if (dialog.ShowDialog() != true) return;
 
         var result = InstanceManager.Update(instance.Id, dialog.InstanceName, dialog.GameDirectory, dialog.InstanceNote,
-            dialog.Kind, dialog.Executable, dialog.Versions, dialog.IsolationEnabled);
+            dialog.Kind, dialog.Executable, dialog.Versions, dialog.IsolationEnabled, dialog.InstanceTags);
 
         if (!result.Success)
         {
@@ -406,6 +599,69 @@ public partial class PageInstances : LauncherPage
         ShellHelper.OpenFolder(directory);
     }
 
+    private void OnLaunchOptionsClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: GameInstance instance }) return;
+
+        var dialog = new LaunchOptionsWindow(instance) { Owner = Window.GetWindow(this) };
+        if (dialog.ShowDialog() != true) return;
+
+        ShowNotice(Loc.F("实例「{0}」的启动选项已更新。", instance.Name), false);
+        RefreshInstances();
+    }
+
+    private async void OnDuplicateClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: GameInstance instance }) return;
+
+        var owner = Window.GetWindow(this);
+        var suggested = instance.Name + Loc.T(" 副本");
+
+        var name = TextInputWindow.Ask(owner, Loc.T("复制实例"),
+            Loc.F("把实例「{0}」复制成新实例：", instance.Name),
+            suggested,
+            instance.IsolationEnabled
+                ? Loc.T("会创建新的隔离目录，并按包库源文件重建已安装包、包层启用状态与包组合方案。")
+                : Loc.T("原实例未开启版本隔离，只会复制实例配置；需要包层请先开启版本隔离。"),
+            value =>
+            {
+                var trimmed = value.Trim();
+                if (trimmed.Length == 0) return Loc.T("实例名称不能为空。");
+                if (trimmed.Length > 60) return Loc.T("实例名称最多 60 个字符。");
+                if (InstanceManager.All.Any(item => string.Equals(item.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
+                    return Loc.F("实例名称「{0}」已存在。", trimmed);
+                return null;
+            });
+
+        if (name is null) return;
+
+        var progress = ProgressWindow.Open(owner, Loc.T("复制实例"),
+            Loc.F("正在复制实例「{0}」…", instance.Name));
+
+        (InstanceResult Result, string? InstanceId) outcome;
+
+        try
+        {
+            outcome = await Task.Run(() =>
+                InstanceManager.Duplicate(instance.Id, name, includePackages: true, progress.Sample, progress.Token));
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Log.Error(Loc.F("复制实例失败：{0}", instance.Name), ex);
+            ShowNotice(Loc.F("复制实例失败：{0}", ex.Message), true);
+            return;
+        }
+
+        progress.Finish();
+
+        ShowNotice(outcome.Result.Message, !outcome.Result.Success);
+        if (!outcome.Result.Success)
+            Notify(outcome.Result.Message, Loc.T("复制实例"), MessageBoxImage.Warning);
+
+        RefreshAll();
+    }
+
     /// <summary>卡片生成后按「是否为当前实例」决定按钮文案与配色。</summary>
     private void OnUseButtonLoaded(object sender, RoutedEventArgs e)
     {
@@ -427,6 +683,37 @@ public partial class PageInstances : LauncherPage
         RefreshInstances();
     }
 
+    /// <summary>置顶按钮的文案与配色按实例当前是否置顶决定。</summary>
+    private void OnPinButtonLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not OutlineButton button || button.Tag is not GameInstance instance) return;
+
+        button.Content = instance.Pinned ? Loc.T("取消置顶") : Loc.T("置顶");
+        button.Tone = instance.Pinned ? ButtonTone.Solid : ButtonTone.Outline;
+    }
+
+    /// <summary>卡片上的健康标识：跳到「工具与清理」并用完整体检检查这个实例。</summary>
+    private void OnHealthBadgeClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement element) return;
+
+        var instance = (element.DataContext as InstanceCardItem)?.Instance ?? element.Tag as GameInstance;
+        if (instance is null) return;
+
+        (Window.GetWindow(this) as MainWindow)?.OpenHealthForInstance(instance);
+    }
+
+    private void OnPinClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: GameInstance instance }) return;
+
+        var result = InstanceManager.SetPinned(instance.Id, !instance.Pinned);
+        ShowNotice(result.Message, !result.Success);
+        if (!result.Success) Notify(result.Message, Loc.T("置顶实例"), MessageBoxImage.Warning);
+
+        RefreshInstances();
+    }
+
     private async void OnLaunchClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: GameInstance instance }) return;
@@ -443,8 +730,8 @@ public partial class PageInstances : LauncherPage
         {
             if (error is null) return;
 
+            // 失败原因由「启动失败自动诊断」弹窗展示
             ShowNotice(error, true);
-            Notify(error, Loc.T("启动游戏"), MessageBoxImage.Warning);
             return;
         }
 
@@ -510,6 +797,25 @@ public partial class PageInstances : LauncherPage
             }
         }
 
+        // 锁定设置：已锁定的实例导出时沿用原锁定（硬锁不能靠转发绕开）；未锁定的实例在导出时选择
+        IReadOnlyCollection<string> exportLocks;
+        if (instance.IsAntiCheatLocked)
+        {
+            exportLocks = instance.LockedSettings;
+        }
+        else
+        {
+            var lockChoice = ChoiceWindow.Ask(owner, Loc.T("锁定设置（导出）"),
+                Loc.T("可以把「强制开启联机反作弊」写进这次导出的实例包。"),
+                Loc.T("被锁定的实例导入后无法在设置里关闭反作弊，启动时一定会执行环境校验；联机补丁也开启反作弊时，检测到外挂会拦截开局。本次选择只写入导出的实例包，不会改动本机实例。"),
+                new ChoiceOption(Loc.T("不锁定"), "none"),
+                new ChoiceOption(Loc.T("强制开启反作弊（锁定）"), "anticheat", ButtonTone.Solid));
+
+            if (lockChoice is null) return;
+
+            exportLocks = lockChoice == "anticheat" ? [InstanceLockKinds.AntiCheat] : [];
+        }
+
         // 压缩力度让用户定：GB 级实例上 Deflate 的 CPU 开销能差好几倍，而包大小通常只差几个百分点
         var levelChoice = ChoiceWindow.Ask(owner, Loc.T("导出压缩级别"),
             Loc.T("选择导出时的压缩力度。"),
@@ -528,7 +834,7 @@ public partial class PageInstances : LauncherPage
         {
             var id = instance.Id;
             var result = await Task.Run(() =>
-                InstanceManager.Export(id, target, level, progress.Sample, progress.Token));
+                InstanceManager.Export(id, target, level, progress.Sample, progress.Token, exportLocks));
 
             progress.Finish();
 
@@ -543,9 +849,51 @@ public partial class PageInstances : LauncherPage
         }
     }
 
+    private void OnTemplatesClick(object sender, RoutedEventArgs e)
+    {
+        var window = new InstanceTemplatesWindow { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+        RefreshInstances();
+    }
+
+    /// <summary>把实例配置编码成分享码并展示（不含游戏文件与存档）。</summary>
+    private void OnShareClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: GameInstance instance }) return;
+
+        try
+        {
+            var code = InstanceShareCode.Encode(instance);
+            ShareCodeWindow.Show(Window.GetWindow(this), Loc.T("分享实例配置"),
+                Loc.F("把下面的分享码发给对方，对方在「导入实例」里选择「粘贴分享码导入」即可还原实例「{0}」的配置（不含游戏文件与存档）：", instance.Name),
+                code,
+                Loc.T("分享码只包含实例配置（类型、隔离开关、启动选项、标签与多版本），不包含游戏文件、存档与绝对路径。"));
+        }
+        catch (Exception ex)
+        {
+            Log.Error(Loc.F("生成配置分享码失败：{0}", instance.Name), ex);
+            ShowNotice(Loc.F("生成分享码失败：{0}", ex.Message), true);
+        }
+    }
+
     private async void OnImportInstanceClick(object sender, RoutedEventArgs e)
     {
         var owner = Window.GetWindow(this);
+
+        var mode = ChoiceWindow.Ask(owner, Loc.T("导入实例"),
+            Loc.T("选择导入方式："),
+            Loc.T("「从实例包导入」会解压并复制完整的游戏文件；「粘贴分享码导入」只还原实例配置，随后选择本机的游戏目录即可，不会复制游戏本体。"),
+            new ChoiceOption(Loc.T("从实例包导入"), "archive", ButtonTone.Solid),
+            new ChoiceOption(Loc.T("粘贴分享码导入"), "code"),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (mode is null or "cancel") return;
+
+        if (mode == "code")
+        {
+            ImportFromShareCode();
+            return;
+        }
 
         var dialog = new OpenFileDialog
         {
@@ -599,279 +947,99 @@ public partial class PageInstances : LauncherPage
         }
     }
 
-    // ————— 备份与还原 —————
-
-    private void UpdateBackupTarget()
+    /// <summary>从实例配置分享码导入：粘贴 → 解析 → 选择本机游戏目录 → 确认 → 创建实例。</summary>
+    private async void ImportFromShareCode()
     {
-        if (LabBackupTarget is null) return;
+        var owner = Window.GetWindow(this);
 
-        var instance = InstanceManager.Current;
-        var ready = instance is not null;
+        var text = ShareInputWindow.Ask(owner, Loc.T("从分享码导入实例"),
+            Loc.T("把对方发来的实例配置分享码粘贴到下面："),
+            Loc.T("分享码只包含实例配置，不包含游戏文件与存档；导入时需要选择本机的游戏目录。"),
+            raw => InstanceShareCode.TryDecode(raw, out _, out var error) ? error : null);
 
-        LabBackupTarget.Text = ready
-            ? Loc.F("备份对象 = 当前实例「{0}」\n{1}", instance!.Name, instance.EffectiveGameDir)
-            : Loc.T("还没有当前实例：请先把某个实例设为当前实例，再创建备份或还原。");
+        if (text is null) return;
 
-        BtnBackup.IsEnabled = ready;
-        BtnBackupOriginal.IsEnabled = ready;
-        BtnRestore.IsEnabled = ready && _selectedBackup is not null;
-        BtnDeleteBackup.IsEnabled = _selectedBackup is not null;
-    }
-
-    private async Task RefreshBackupsAsync()
-    {
-        if (PanBackups is null) return;
-
-        var selectedPath = _selectedBackup?.Entry.Path;
-
-        IReadOnlyList<BackupEntry> entries;
-        try
+        if (!InstanceShareCode.TryDecode(text, out var payload, out var error) || payload is null)
         {
-            // 统计每个备份的文件数与体积要遍历目录，放后台
-            entries = await Task.Run(BackupService.List);
-        }
-        catch (Exception ex)
-        {
-            Log.Error(Loc.T("枚举备份失败"), ex);
-            ShowNotice(Loc.F("读取备份列表失败：{0}", ex.Message), true);
+            Notify(error, Loc.T("从分享码导入实例"), MessageBoxImage.Warning);
             return;
         }
 
-        _backupRows = entries
-            .Select(entry => new BackupRowItem(entry, string.Equals(entry.Path, selectedPath, StringComparison.OrdinalIgnoreCase)))
-            .ToList();
-
-        if (_selectedBackup is not null && _backupRows.All(row => !row.IsSelected)) _selectedBackup = null;
-
-        PanBackups.ItemsSource = _backupRows;
-        LabBackupEmpty.Visibility = _backupRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        UpdateBackupTarget();
-    }
-
-    private void OnRefreshBackupsClick(object sender, RoutedEventArgs e) => _ = RefreshBackupsAsync();
-
-    /// <summary>备份行悬停：底色由样式触发，这里补一点轻微右移（与主页的列表行同一套反馈）。</summary>
-    private void OnBackupRowEnter(object sender, MouseEventArgs e) => _anim.HoverShift(sender as FrameworkElement, 3);
-
-    private void OnBackupRowLeave(object sender, MouseEventArgs e) => _anim.HoverShift(sender as FrameworkElement, 0);
-
-    private void OnBackupRowClick(object sender, MouseButtonEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: BackupRowItem row }) return;
-
-        _selectedBackup = ReferenceEquals(row, _selectedBackup) ? null : row;
-
-        var selectedPath = _selectedBackup?.Entry.Path;
-        PanBackups.ItemsSource = _backupRows
-            .Select(item => new BackupRowItem(item.Entry,
-                string.Equals(item.Entry.Path, selectedPath, StringComparison.OrdinalIgnoreCase)))
-            .ToList();
-
-        UpdateBackupTarget();
-    }
-
-    private async void OnBackupClick(object sender, RoutedEventArgs e)
-    {
-        var instance = InstanceManager.Current;
-        if (instance is null) return;
-
-        var owner = Window.GetWindow(this);
-        var defaultName = $"{instance.Name}_{DateTime.Now:yyyyMMdd_HHmmss}";
-
-        var name = TextInputWindow.Ask(owner, Loc.T("创建备份"),
-            Loc.F("为当前实例「{0}」创建备份：", instance.Name),
-            defaultName,
-            Loc.T("备份名称不能使用 MO / mo / Mo / mO / MO.mo.mO / 原版 / 原版游戏 等保留名，最多 100 字符。"),
-            value => BackupService.IsValidName(value, out var error) ? null : error);
-
-        if (name is null) return;
-
-        var overwrite = false;
-        var target = BackupService.PathOf(name);
-
-        if (Directory.Exists(target))
+        var kindName = GameKinds.DisplayName(payload.Kind);
+        var folderDialog = new OpenFolderDialog
         {
-            var choice = ChoiceWindow.Ask(owner, Loc.T("备份已存在"),
-                Loc.F("已存在同名备份：\n{0}", target),
-                Loc.T("覆盖会删除原备份后重新备份，原备份不可恢复。"),
-                new ChoiceOption(Loc.T("覆盖"), "overwrite", ButtonTone.Danger),
-                new ChoiceOption(Loc.T("取消"), "cancel"));
+            Title = Loc.F("选择「{0}」的游戏目录", kindName),
+            Multiselect = false
+        };
 
-            if (choice != "overwrite") return;
-            overwrite = true;
-        }
+        if (folderDialog.ShowDialog(owner) != true) return;
 
-        var progress = ProgressWindow.Open(owner, Loc.T("备份游戏"), Loc.F("正在备份「{0}」…", instance.Name));
+        var gameDir = GameLocator.NormalizePath(folderDialog.FolderName);
+        var tagsText = payload.Tags.Count > 0 ? string.Join("、", payload.Tags) : Loc.T("无");
+        var lockedText = payload.LockedSettings.Count > 0
+            ? "\n" + Loc.F("锁定设置：{0}（导入后无法关闭）", InstanceLockKinds.Describe(payload.LockedSettings))
+            : string.Empty;
+        var detail = Loc.F("实例名称：{0}\n游戏类型：{1}\n游戏目录：{2}\n版本隔离：{3}\n标签：{4}\n启动选项：{5}",
+            payload.Name.Length > 0 ? payload.Name : Loc.T("导入的实例"),
+            kindName,
+            gameDir,
+            payload.IsolationEnabled ? Loc.T("开启") : Loc.T("关闭"),
+            tagsText,
+            DescribeShareLaunchOptions(payload)) + lockedText;
 
-        try
-        {
-            var packages = instance.InstalledPackages
-                .ToDictionary(pair => pair.Key, pair => pair.Value.ToList());
-
-            var outcome = await Task.Run(() => BackupService.Backup(
-                instance.EffectiveGameDir, name, instance.Id, instance.Name, packages, overwrite,
-                progress.Sample, progress.Token));
-
-            progress.Finish();
-
-            if (outcome.Success) Notify(outcome.Message, Loc.T("备份完成"), MessageBoxImage.Information);
-            ShowNotice(outcome.Message, !outcome.Success);
-
-            await RefreshBackupsAsync();
-        }
-        catch (Exception ex)
-        {
-            progress.Finish();
-            Log.Error(Loc.F("备份失败：{0}", name), ex);
-            ShowNotice(Loc.F("备份失败：{0}", ex.Message), true);
-        }
-    }
-
-    private async void OnBackupOriginalClick(object sender, RoutedEventArgs e)
-    {
-        var instance = InstanceManager.Current;
-        if (instance is null) return;
-
-        var owner = Window.GetWindow(this);
-        var overwrite = false;
-
-        if (Directory.Exists(BackupService.OriginalBackupPath))
-        {
-            var existing = ChoiceWindow.Ask(owner, Loc.T("原版备份已存在"),
-                Loc.F("已存在原版游戏备份：\n{0}", BackupService.OriginalBackupPath),
-                Loc.T("原版备份是按包卸载、恢复原版状态的必要条件；覆盖会删除现有原版备份。"),
-                new ChoiceOption(Loc.T("覆盖"), "overwrite", ButtonTone.Danger),
-                new ChoiceOption(Loc.T("取消"), "cancel"));
-
-            if (existing != "overwrite") return;
-            overwrite = true;
-        }
-
-        var choice = ChoiceWindow.Ask(owner, Loc.T("备份原版游戏"),
-            Loc.F("将把当前实例的游戏目录备份为原版游戏：\n{0}", instance.GameDir),
-            Loc.T("请确认该实例当前是原版状态（未安装任何插件包）。原版备份固定放在 backup\\MO，名称不可改。"),
-            new ChoiceOption(Loc.T("开始备份"), "backup", ButtonTone.Solid),
-            new ChoiceOption(Loc.T("取消"), "cancel"));
-
-        if (choice != "backup") return;
-
-        var progress = ProgressWindow.Open(owner, Loc.T("备份原版游戏"), Loc.T("正在复制原版游戏文件…"));
-
-        try
-        {
-            var gameDir = instance.GameDir;
-            var outcome = await Task.Run(() =>
-                BackupService.BackupOriginal(gameDir, overwrite, progress.Sample, progress.Token));
-
-            progress.Finish();
-
-            if (outcome.Success) Notify(outcome.Message, Loc.T("原版备份完成"), MessageBoxImage.Information);
-            ShowNotice(outcome.Message, !outcome.Success);
-
-            await RefreshBackupsAsync();
-        }
-        catch (Exception ex)
-        {
-            progress.Finish();
-            Log.Error(Loc.T("备份原版游戏失败"), ex);
-            ShowNotice(Loc.F("备份原版游戏失败：{0}", ex.Message), true);
-        }
-    }
-
-    private async void OnRestoreClick(object sender, RoutedEventArgs e)
-    {
-        var instance = InstanceManager.Current;
-        var backup = _selectedBackup;
-
-        if (instance is null || backup is null) return;
-
-        var owner = Window.GetWindow(this);
-
-        // 导入出来的实例，游戏目录就是实例数据目录，安装记录也在里面，替换后会被一并清掉
-        var recordsInsideGameDir = PathGuard.IsInside(instance.EffectiveGameDir, instance.InstallRecordsDirectory);
-
-        var detail = Loc.T("目标目录中的所有现有文件与子目录都会被替换，此操作不可撤销。") +
-                     (recordsInsideGameDir
-                         ? Loc.T("\n\n⚠️ 该实例的安装记录就位于游戏目录内，还原后会被清除。")
-                         : string.Empty);
-
-        var choice = ChoiceWindow.Ask(owner, Loc.T("⚠️ 还原确认"),
-            Loc.F("将把备份「{0}」还原到当前实例「{1}」：\n{2}", backup.Title, instance.Name, instance.EffectiveGameDir),
+        var confirm = ChoiceWindow.Ask(owner, Loc.T("从分享码导入实例"),
+            Loc.T("确认用下面的配置创建实例？"),
             detail,
-            new ChoiceOption(Loc.T("确认还原"), "restore", ButtonTone.Danger),
+            new ChoiceOption(Loc.T("导入"), "import", ButtonTone.Solid),
             new ChoiceOption(Loc.T("取消"), "cancel"));
 
-        if (choice != "restore") return;
+        if (confirm != "import") return;
 
-        var progress = ProgressWindow.Open(owner, Loc.T("还原备份"), Loc.F("正在从「{0}」还原…", backup.Title));
+        var progress = ProgressWindow.Open(owner, Loc.T("从分享码导入实例"), Loc.T("正在创建实例…"),
+            indeterminate: true, canCancel: false);
 
         try
         {
-            var source = backup.Entry.Path;
-            var target = instance.EffectiveGameDir;
-
-            var outcome = await Task.Run(() =>
-                BackupService.Restore(source, target, progress.Sample, progress.Token));
-
-            progress.Finish();
-
-            if (outcome.Success) Notify(outcome.Message, Loc.T("还原完成"), MessageBoxImage.Information);
-            ShowNotice(outcome.Message, !outcome.Success);
-
-            RefreshInstances();
-        }
-        catch (Exception ex)
-        {
-            progress.Finish();
-            Log.Error(Loc.F("还原备份失败：{0}", backup.Entry.Path), ex);
-            ShowNotice(Loc.F("还原失败：{0}", ex.Message), true);
-        }
-    }
-
-    private async void OnDeleteBackupClick(object sender, RoutedEventArgs e)
-    {
-        var backup = _selectedBackup;
-        if (backup is null) return;
-
-        var owner = Window.GetWindow(this);
-
-        var detail = backup.Entry.Kind == BackupKind.Original
-            ? Loc.T("原版备份被删除后，按包卸载与「恢复原版状态」都不可用，需要重新执行「备份原版游戏」。")
-            : Loc.T("备份目录会被整个删除，备份里的游戏文件无法找回。");
-
-        var choice = ChoiceWindow.Ask(owner, Loc.T("删除备份"),
-            Loc.F("确定删除备份「{0}」吗？", backup.Title),
-            detail,
-            new ChoiceOption(Loc.T("删除备份"), "delete", ButtonTone.Danger),
-            new ChoiceOption(Loc.T("取消"), "cancel"));
-
-        if (choice != "delete") return;
-
-        // 目录删除本身无法中断，因此这个操作不给「取消」按钮，避免给出无效的取消承诺
-        var progress = ProgressWindow.Open(owner, Loc.T("删除备份"), Loc.F("正在删除「{0}」…", backup.Title), canCancel: false);
-
-        try
-        {
-            var directory = backup.Entry.Path;
-
-            await Task.Run(() =>
+            var (result, instanceId) = await Task.Run(() =>
             {
-                if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+                var importResult = InstanceShareCode.Import(payload, gameDir, out var id);
+                return (importResult, id);
             });
 
             progress.Finish();
-            ShowNotice(Loc.F("备份「{0}」已删除", backup.Title), false);
+
+            if (!result.Success)
+            {
+                Notify(result.Message, Loc.T("导入失败"), MessageBoxImage.Warning);
+                ShowNotice(result.Message, true);
+                return;
+            }
+
+            if (instanceId is not null) InstanceManager.SetCurrent(instanceId);
+
+            Notify(result.Message, Loc.T("导入完成"), MessageBoxImage.Information);
+            ShowNotice(result.Message, false);
+            RefreshAll();
         }
         catch (Exception ex)
         {
             progress.Finish();
-            Log.Error(Loc.F("删除备份失败：{0}", backup.Entry.Path), ex);
-            Notify(Loc.F("删除备份失败：{0}", ex.Message), Loc.T("删除备份"), MessageBoxImage.Warning);
+            Log.Error(Loc.T("从分享码导入实例失败"), ex);
+            ShowNotice(Loc.F("导入失败：{0}", ex.Message), true);
         }
+    }
 
-        _selectedBackup = null;
-        await RefreshBackupsAsync();
+    private static string DescribeShareLaunchOptions(InstanceSharePayload payload)
+    {
+        var parts = new List<string>();
+
+        if (payload.RunAsAdmin) parts.Add(Loc.T("管理员运行"));
+        if (payload.PreferHighPerformanceGpu) parts.Add(Loc.T("独显优先"));
+
+        if (!string.Equals(payload.ProcessPriority, "Normal", StringComparison.OrdinalIgnoreCase))
+            parts.Add(Loc.F("优先级 {0}", payload.ProcessPriority));
+
+        return parts.Count == 0 ? Loc.T("默认") : string.Join("、", parts);
     }
 
     private void OnDismissNoticeClick(object sender, RoutedEventArgs e)
@@ -893,19 +1061,7 @@ public partial class PageInstances : LauncherPage
 
     private void Notify(string message, string title, MessageBoxImage icon)
     {
-        var owner = Window.GetWindow(this);
-
-        switch (icon)
-        {
-            case MessageBoxImage.Error:
-                ChoiceWindow.Error(owner, title, message);
-                break;
-            case MessageBoxImage.Warning:
-                ChoiceWindow.Warn(owner, title, message);
-                break;
-            default:
-                ChoiceWindow.Info(owner, title, message);
-                break;
-        }
+        // 页面已有提示条，不再叠弹窗
+        ShowNotice(message, icon == MessageBoxImage.Warning || icon == MessageBoxImage.Error);
     }
 }

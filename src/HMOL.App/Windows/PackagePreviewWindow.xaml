@@ -106,11 +106,13 @@
                 <StackPanel Grid.Column="1"
                             HorizontalAlignment="Right"
                             Orientation="Horizontal">
-                    <c:OutlineButton Width="88"
+                    <c:OutlineButton x:Name="BtnCancel"
+                                     Width="88"
                                      Height="32"
                                      Content="{loc:T '取消'}"
                                      Click="OnCancelClick" />
-                    <c:OutlineButton Width="88"
+                    <c:OutlineButton x:Name="BtnOk"
+                                     Width="88"
                                      Height="32"
                                      Margin="8,0,0,0"
                                      Content="{loc:T '继续安装'}"

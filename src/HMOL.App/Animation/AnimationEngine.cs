@@ -28,9 +28,12 @@ public static class AnimationEngine
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static int _suspendCount;
     private static bool _hooked;
+    private static double _lastRenderMs;
 
-    /// <summary>批量构建界面时用 Suspend 临时关闭；用户在设置里关掉「界面动效」时也整体关闭。</summary>
-    public static bool IsEnabled => _suspendCount == 0 && SettingsStore.Current.AnimationsEnabled;
+    /// <summary>批量构建界面时用 Suspend 临时关闭；用户在设置里关掉「界面动效」或开启「性能模式」时也整体关闭。</summary>
+    public static bool IsEnabled => _suspendCount == 0
+                                    && SettingsStore.Current.AnimationsEnabled
+                                    && !SettingsStore.Current.PerformanceMode;
 
     /// <summary>帧驱动被调用的次数，用于排查动画是否真的在推进。</summary>
     public static long TickCount { get; private set; }
@@ -126,8 +129,14 @@ public static class AnimationEngine
             return;
         }
 
-        TickCount++;
         var now = Clock.Elapsed.TotalMilliseconds;
+
+        // 帧率上限：跳过过密的渲染帧；动画进度仍按真实时间推进，不会变慢
+        var frameLimit = SettingsStore.Current.AnimationFrameRateLimit;
+        if (frameLimit > 0 && now - _lastRenderMs < 1000.0 / frameLimit - 2.0) return;
+
+        _lastRenderMs = now;
+        TickCount++;
         List<Action>? completedCallbacks = null;
 
         foreach (var entry in Running.Values.ToList())

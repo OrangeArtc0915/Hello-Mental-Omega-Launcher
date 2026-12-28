@@ -175,6 +175,8 @@ public partial class PageDownload : LauncherPage
         }
         finally
         {
+            if (PanGroupsSkeleton is not null) PanGroupsSkeleton.Visibility = Visibility.Collapsed;
+            if (PanGroups is not null) PanGroups.Visibility = Visibility.Visible;
             BtnManifestRefresh.IsEnabled = true;
             _manifestLoading = false;
         }

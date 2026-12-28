@@ -23,13 +23,17 @@ public sealed class GameProcessSession : IDisposable
     private volatile bool _killed;
     private volatile bool _disposed;
 
-    internal GameProcessSession(Process process)
+    internal GameProcessSession(Process process, bool captureOutput = true)
     {
         _process = process;
-        _process.OutputDataReceived += OnOutputDataReceived;
-        _process.ErrorDataReceived += OnOutputDataReceived;
-        _process.BeginOutputReadLine();
-        _process.BeginErrorReadLine();
+
+        if (captureOutput)
+        {
+            _process.OutputDataReceived += OnOutputDataReceived;
+            _process.ErrorDataReceived += OnOutputDataReceived;
+            _process.BeginOutputReadLine();
+            _process.BeginErrorReadLine();
+        }
 
         _ = Task.Run(PumpAsync);
         _ = Task.Run(WatchAsync);

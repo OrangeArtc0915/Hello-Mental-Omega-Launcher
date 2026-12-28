@@ -32,6 +32,12 @@ public static class Paths
     /// <summary>自定义布局方案目录。</summary>
     public static string Layouts { get; private set; } = string.Empty;
 
+    /// <summary>自定义实例模板目录：<c>Data\templates\&lt;id&gt;.json</c>。</summary>
+    public static string Templates { get; private set; } = string.Empty;
+
+    /// <summary>外观方案目录：<c>Data\appearances\&lt;id&gt;.json</c>。</summary>
+    public static string AppearanceSchemes { get; private set; } = string.Empty;
+
     /// <summary>
     /// 外置语言包目录：<c>Data\lang\&lt;语言代码&gt;.json</c>。
     /// 可覆盖内嵌语言，也可直接新增语言（丢文件进去重启即生效），见 <c>HMOL.Core.Localization.Loc</c>。
@@ -70,6 +76,8 @@ public static class Paths
         Wallpapers = Path.Combine(Data, "wallpapers");
         Custom = Path.Combine(Data, "custom");
         Layouts = Path.Combine(Data, "layouts");
+        Templates = Path.Combine(Data, "templates");
+        AppearanceSchemes = Path.Combine(Data, "appearances");
         LanguageDirectory = Path.Combine(Data, "lang");
         Backup = Path.Combine(Data, "backup");
         Log = Path.Combine(Data, "Log");
@@ -78,7 +86,7 @@ public static class Paths
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "HMOL", "Downloads");
 
-        foreach (var dir in new[] { Data, Instances, Packages, Cache, Backgrounds, Wallpapers, Custom, Layouts, LanguageDirectory, Backup, Log, Temp, Downloads })
+        foreach (var dir in new[] { Data, Instances, Packages, Cache, Backgrounds, Wallpapers, Custom, Layouts, Templates, AppearanceSchemes, LanguageDirectory, Backup, Log, Temp, Downloads })
         {
             try { Directory.CreateDirectory(dir); }
             catch { /* 目录不可用时由上层在使用点报错，这里不阻断启动 */ }

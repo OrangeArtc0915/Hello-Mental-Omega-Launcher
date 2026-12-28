@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -12,6 +14,7 @@ using HMOL.App.Services;
 using HMOL.App.Windows;
 using HMOL.Core.App;
 using HMOL.Core.Content;
+using HMOL.Core.Diagnostics;
 using HMOL.Core.Extensions;
 using HMOL.Core.Festivals;
 using HMOL.Core.Instances;
@@ -173,6 +176,18 @@ public sealed class ExtensionWidgetRow
     }
 }
 
+/// <summary>待办清单卡片里的一行。</summary>
+public sealed class TodoRow
+{
+    public required int Index { get; init; }
+
+    public required string Text { get; init; }
+
+    public bool Done { get; init; }
+
+    public string ToggleIcon => Done ? "lucide/check" : "lucide/square";
+}
+
 /// <summary>
 /// 主页：欢迎横幅、三个小组件（现实月历 / 现实天气 / 常用网站）、按扩展清单渲染的扩展小组件，
 /// 以及舞台上的当前实例 / 切换实例 / 无实例引导 / 底部提示。
@@ -238,6 +253,9 @@ public partial class PageHome : LauncherPage
     /// <summary>月历当前显示的月份（当月 1 日）。默认是现实月份，可用左右箭头翻看别的月份。</summary>
     private DateTime _calendarMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
 
+    /// <summary>上次生成月历网格时的月份与日期；相同就不重复重建 35 个日期格。</summary>
+    private string _calendarRenderedKey = string.Empty;
+
     /// <summary>元素 → 它自己的平移变换。入场与悬停共用一份，避免两个动画抢同一个属性。</summary>
     private readonly Dictionary<FrameworkElement, TranslateTransform> _offsets = [];
 
@@ -257,11 +275,18 @@ public partial class PageHome : LauncherPage
     /// <summary>时钟小组件的走秒定时器。</summary>
     private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
+    /// <summary>系统状态小组件的定时采样（只在主页可见且打开该小组件时运行）。</summary>
+    private readonly DispatcherTimer _systemTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+
     /// <summary>节日提示的日期复核定时器（跨过零点后自动换节日 / 收起）。</summary>
     private readonly DispatcherTimer _festivalHintTimer = new() { Interval = TimeSpan.FromMinutes(10) };
 
     /// <summary>当前是否处于某个节日的展示窗口内（决定提示气泡显隐）。</summary>
     private bool _festivalHintActive;
+
+    /// <summary>两个节日提示气泡当前期望的显隐状态，用于避免重复触发展开 / 收起动画。</summary>
+    private bool _festivalHintNormalShown;
+    private bool _festivalHintSimpleShown;
 
     public PageHome()
     {
@@ -298,6 +323,15 @@ public partial class PageHome : LauncherPage
         };
 
         _festivalHintTimer.Tick += (_, _) => RefreshFestivalHint();
+
+        // 系统状态：窗口最小化 / 隐藏时跳过，别在后台空转
+        _systemTimer.Tick += (_, _) =>
+        {
+            var host = Window.GetWindow(this);
+            if (host is null || !host.IsVisible || host.WindowState == WindowState.Minimized) return;
+
+            RefreshSystemWidget();
+        };
 
         // 提示气泡实际宽度出来（或语言 / 节日变化导致宽度变化）后，重新给新闻与广告留出等量的中间空隙
         FestivalHintNormal.SizeChanged += (_, _) => ApplyFestivalHintLayout(IsSimpleMode());
@@ -340,6 +374,7 @@ public partial class PageHome : LauncherPage
         _clockTimer.Stop();
         _adTimer.Stop();
         _festivalHintTimer.Stop();
+        _systemTimer.Stop();
         StopHomeAnimations();
     }
 
@@ -379,6 +414,20 @@ public partial class PageHome : LauncherPage
             scale.ScaleX = 1;
             scale.ScaleY = 1;
         }
+
+        // 提示气泡的淡入淡出也被停掉了，这里按当前状态落到终态
+        FinalizeFestivalHintPill(FestivalHintNormal, _festivalHintNormalShown);
+        FinalizeFestivalHintPill(FestivalHintSimple, _festivalHintSimpleShown);
+    }
+
+    private void FinalizeFestivalHintPill(Border? pill, bool shown)
+    {
+        if (pill is null) return;
+
+        pill.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        pill.Opacity = shown ? 1 : 0;
+
+        if (_offsets.TryGetValue(pill, out var offset)) offset.Y = 0;
     }
 
     // ————— 自由定位 —————
@@ -872,6 +921,58 @@ public partial class PageHome : LauncherPage
     }
 
     /// <summary>
+    /// 节日提示气泡的显隐过渡：出现时轻轻上浮并淡入，收起时淡出后折叠。
+    /// 只改显隐、不参与布局宽度计算；实际尺寸仍由 SizeChanged 回调校正。
+    /// </summary>
+    private void SetFestivalHintPillVisible(Border pill, bool show, ref bool shown)
+    {
+        if (shown == show) return;
+        shown = show;
+
+        var offset = OffsetOf(pill);
+        var tag = pill.GetHashCode();
+
+        if (show)
+        {
+            pill.Visibility = Visibility.Visible;
+
+            if (!AnimationEngine.IsEnabled)
+            {
+                pill.Opacity = 1;
+                offset.Y = 0;
+                return;
+            }
+
+            pill.Opacity = 0;
+            offset.Y = 5;
+
+            AnimationEngine.Start($"home:festivalhint-opacity:{tag}", 0, 1, 280, Ease.OutFluent,
+                value => pill.Opacity = value);
+            AnimationEngine.Start($"home:festivalhint-y:{tag}", 5, 0, 320, Ease.OutFluent,
+                value => offset.Y = value);
+            return;
+        }
+
+        if (!AnimationEngine.IsEnabled || pill.Visibility != Visibility.Visible)
+        {
+            pill.Visibility = Visibility.Collapsed;
+            pill.Opacity = 0;
+            offset.Y = 0;
+            return;
+        }
+
+        var fromOpacity = pill.Opacity;
+        AnimationEngine.Start($"home:festivalhint-opacity:{tag}", fromOpacity, 0, 140, Ease.OutFluent,
+            value => pill.Opacity = value, () =>
+            {
+                pill.Visibility = Visibility.Collapsed;
+                offset.Y = 0;
+            });
+        AnimationEngine.Start($"home:festivalhint-y:{tag}", offset.Y, 4, 160, Ease.OutFluent,
+            value => offset.Y = value);
+    }
+
+    /// <summary>
     /// 按模式摆放节日提示气泡。普通模式与两张条并排时，按气泡实际宽度给新闻 / 广告留出等量空隙，
     /// 让气泡正好落在两者中间；只剩一条时贴最右端并给这一条留出空间。
     /// </summary>
@@ -887,12 +988,12 @@ public partial class PageHome : LauncherPage
 
         if (simple)
         {
-            FestivalHintNormal.Visibility = Visibility.Collapsed;
-            FestivalHintSimple.Visibility = _festivalHintActive ? Visibility.Visible : Visibility.Collapsed;
+            SetFestivalHintPillVisible(FestivalHintNormal, false, ref _festivalHintNormalShown);
+            SetFestivalHintPillVisible(FestivalHintSimple, _festivalHintActive, ref _festivalHintSimpleShown);
             return;
         }
 
-        FestivalHintSimple.Visibility = Visibility.Collapsed;
+        SetFestivalHintPillVisible(FestivalHintSimple, false, ref _festivalHintSimpleShown);
 
         var newsAllowed = SettingsStore.Current.ShowNewsPanel;
         var newsVisible = newsAllowed && (_newsFeed?.HasContent ?? false) && LayoutVisible("home_news");
@@ -900,7 +1001,7 @@ public partial class PageHome : LauncherPage
 
         // 自定义布局把新闻 / 广告拖走后没有「中间」可言：普通模式干脆不显示，免得叠在自由定位的卡片上
         var show = _festivalHintActive && !newsFree && !adFree && (newsVisible || adVisible);
-        FestivalHintNormal.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        SetFestivalHintPillVisible(FestivalHintNormal, show, ref _festivalHintNormalShown);
 
         if (!show) return;
 
@@ -944,7 +1045,7 @@ public partial class PageHome : LauncherPage
         if (element.Margin != margin) element.Margin = margin;
     }
 
-    /// <summary>附加小组件（时钟 / 便签 / 快捷启动 / 音乐控制）：设置里打开、方案没隐藏、非简洁模式才显示。</summary>
+    /// <summary>附加小组件（时钟 / 便签 / 音乐 / 待办 / 倒计时 / 系统状态 / 游戏数据）：设置里打开、方案没隐藏、非简洁模式才显示。</summary>
     private void ApplyExtraWidgetVisibility(bool simple)
     {
         var extras = SettingsStore.Current.ExtraWidgets;
@@ -952,18 +1053,26 @@ public partial class PageHome : LauncherPage
         CardClock.Visibility = Vis(!simple && extras.Clock && LayoutVisible("home_clock"));
         CardMemo.Visibility = Vis(!simple && extras.Memo && LayoutVisible("home_memo"));
         CardMusicWidget.Visibility = Vis(!simple && extras.Music && LayoutVisible("home_music"));
+        CardTodo.Visibility = Vis(!simple && extras.Todo && LayoutVisible("home_todo"));
+        CardCountdown.Visibility = Vis(!simple && extras.Countdown && LayoutVisible("home_countdown"));
+        CardSystemStatus.Visibility = Vis(!simple && extras.SystemStatus && LayoutVisible("home_system"));
+        CardGameStats.Visibility = Vis(!simple && extras.GameStats && LayoutVisible("home_gamestats"));
 
-        // 三个都关着时整块收起：否则它的 10px 上外边距会在默认模式里白占一行
+        // 全部关着时整块收起：否则它的 10px 上外边距会在默认模式里白占一行
         GrdExtras.Visibility = Vis(CardClock.Visibility == Visibility.Visible
                                    || CardMemo.Visibility == Visibility.Visible
-                                   || CardMusicWidget.Visibility == Visibility.Visible);
+                                   || CardMusicWidget.Visibility == Visibility.Visible
+                                   || CardTodo.Visibility == Visibility.Visible
+                                   || CardCountdown.Visibility == Visibility.Visible
+                                   || CardSystemStatus.Visibility == Visibility.Visible
+                                   || CardGameStats.Visibility == Visibility.Visible);
 
         static Visibility Vis(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ————— 附加小组件 —————
 
-    /// <summary>刷新时钟 / 便签 / 快捷启动 / 音乐控制的内容。</summary>
+    /// <summary>刷新时钟 / 便签 / 音乐 / 待办 / 倒计时 / 系统状态 / 游戏数据的内容。</summary>
     private void RefreshExtraWidgets()
     {
         if (LabClockTime is null) return;
@@ -979,6 +1088,222 @@ public partial class PageHome : LauncherPage
             : extras.MemoText;
 
         RefreshMusicWidget();
+        RefreshTodoWidget();
+        RefreshCountdownWidget();
+        RefreshGameStatsWidget();
+
+        SyncSystemTimer();
+        RefreshSystemWidget();
+    }
+
+    // ————— 待办清单小组件 —————
+
+    private void RefreshTodoWidget()
+    {
+        if (PanTodoItems is null) return;
+
+        var extras = SettingsStore.Current.ExtraWidgets;
+        var items = extras.TodoItems ??= [];
+
+        var rows = items
+            .Select((item, index) => new TodoRow
+            {
+                Index = index,
+                Text = item?.Text ?? string.Empty,
+                Done = item?.Done == true
+            })
+            .Where(row => row.Text.Length > 0)
+            .ToList();
+
+        PanTodoItems.ItemsSource = rows;
+        LabTodoEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        LabTodoCount.Text = rows.Count == 0
+            ? string.Empty
+            : Loc.F("{0}/{1} 已完成", rows.Count(row => row.Done), rows.Count);
+    }
+
+    private void OnTodoAddClick(object sender, RoutedEventArgs e) => AddTodoFromInput();
+
+    private void OnTodoInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+
+        e.Handled = true;
+        AddTodoFromInput();
+    }
+
+    private void AddTodoFromInput()
+    {
+        if (TxtTodoInput is null) return;
+
+        var text = TxtTodoInput.Text.Trim();
+        if (text.Length == 0) return;
+        if (text.Length > 80) text = text[..80];
+
+        var extras = SettingsStore.Current.ExtraWidgets;
+        (extras.TodoItems ??= []).Add(new TodoItemSetting { Text = text, Done = false });
+
+        TxtTodoInput.Text = string.Empty;
+        SettingsStore.Save();
+        RefreshTodoWidget();
+    }
+
+    private void OnTodoToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: TodoRow row }) return;
+
+        var items = SettingsStore.Current.ExtraWidgets.TodoItems;
+        if (items is null || row.Index < 0 || row.Index >= items.Count) return;
+
+        items[row.Index].Done = !items[row.Index].Done;
+        SettingsStore.Save();
+        RefreshTodoWidget();
+    }
+
+    private void OnTodoDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: TodoRow row }) return;
+
+        var items = SettingsStore.Current.ExtraWidgets.TodoItems;
+        if (items is null || row.Index < 0 || row.Index >= items.Count) return;
+
+        items.RemoveAt(row.Index);
+        SettingsStore.Save();
+        RefreshTodoWidget();
+    }
+
+    // ————— 倒计时小组件 —————
+
+    private void RefreshCountdownWidget()
+    {
+        if (LabCountdownDays is null) return;
+
+        var items = SettingsStore.Current.ExtraWidgets.CountdownItems ?? [];
+        CountdownItemSetting? next = null;
+        var nextDate = default(DateTime);
+        var bestDays = int.MaxValue;
+
+        foreach (var item in items)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Name)) continue;
+
+            if (!DateTime.TryParseExact((item.Date ?? string.Empty).Trim(),
+                    ["yyyy-MM-dd", "yyyy/MM/dd", "yyyy-M-d"], CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var date))
+                continue;
+
+            var days = (date.Date - DateTime.Today).Days;
+            if (days < 0 || days >= bestDays) continue;
+
+            bestDays = days;
+            next = item;
+            nextDate = date.Date;
+        }
+
+        if (next is null)
+        {
+            LabCountdownEmpty.Text = items.Count == 0
+                ? Loc.T("还没有倒计时事件，去「设置 → 主页设置」里添加。")
+                : Loc.T("所有倒计时事件都已过去，去「设置 → 主页设置」里更新日期吧。");
+            LabCountdownEmpty.Visibility = Visibility.Visible;
+            PanCountdownBody.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        LabCountdownEmpty.Visibility = Visibility.Collapsed;
+        PanCountdownBody.Visibility = Visibility.Visible;
+        LabCountdownDays.Text = bestDays.ToString();
+        LabCountdownUnit.Text = bestDays == 0 ? Loc.T("就是今天") : Loc.T("天后");
+        LabCountdownName.Text = next.Name;
+        LabCountdownDate.Text = Loc.F("目标日期：{0:yyyy-MM-dd}", nextDate);
+    }
+
+    // ————— 系统状态小组件 —————
+
+    /// <summary>系统状态小组件开着、主页可见且不是简洁模式时才跑采样定时器。</summary>
+    private void SyncSystemTimer()
+    {
+        var shouldRun = SettingsStore.Current.ExtraWidgets.SystemStatus && IsVisible && !IsSimpleMode();
+
+        if (shouldRun)
+        {
+            RefreshSystemWidget();
+            if (!_systemTimer.IsEnabled) _systemTimer.Start();
+        }
+        else
+        {
+            _systemTimer.Stop();
+        }
+    }
+
+    private void RefreshSystemWidget()
+    {
+        if (LabSystemCpu is null) return;
+
+        var gameDir = InstanceManager.Current?.GameDir;
+        var metrics = SystemMonitorService.Sample(gameDir);
+
+        LabSystemCpu.Text = Loc.F("{0:0}%", metrics.CpuPercent);
+        LabSystemMem.Text = metrics.MemoryTotalBytes > 0
+            ? Loc.F("{0:0}% · {1} / {2}", metrics.MemoryPercent,
+                FormatBytes(metrics.MemoryUsedBytes), FormatBytes(metrics.MemoryTotalBytes))
+            : "—";
+        LabSystemDisk.Text = metrics.DriveTotalBytes > 0
+            ? Loc.F("剩余 {0} / {1}", FormatBytes(metrics.DriveFreeBytes), FormatBytes(metrics.DriveTotalBytes))
+            : "—";
+        LabSystemFooter.Text = Loc.F("启动器占用 {0}", FormatBytes(metrics.LauncherWorkingSetBytes));
+
+        SetBarWidth(FillCpu, metrics.CpuPercent);
+        SetBarWidth(FillMem, metrics.MemoryPercent);
+        SetBarWidth(FillDisk, metrics.DriveFreePercent);
+    }
+
+    private static void SetBarWidth(FrameworkElement fill, double percent)
+    {
+        if (fill?.Parent is not FrameworkElement track || track.ActualWidth <= 0) return;
+
+        fill.Width = Math.Max(0, Math.Min(track.ActualWidth, track.ActualWidth * Math.Clamp(percent, 0, 100) / 100.0));
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes >= 1L << 30) return $"{bytes / (double)(1L << 30):0.0} GB";
+        if (bytes >= 1L << 20) return $"{bytes / (double)(1L << 20):0} MB";
+        if (bytes >= 1L << 10) return $"{bytes / (double)(1L << 10):0} KB";
+        return $"{bytes} B";
+    }
+
+    // ————— 游戏数据小组件 —————
+
+    private void RefreshGameStatsWidget()
+    {
+        if (LabGameStatsInstance is null) return;
+
+        var instance = InstanceManager.Current;
+
+        if (instance is null)
+        {
+            LabGameStatsInstance.Text = Loc.T("还没有当前实例");
+            LabGameStatsPlay.Text = Loc.T("创建并选择实例后这里会显示游玩统计。");
+            LabGameStatsTime.Text = string.Empty;
+            LabGameStatsLast.Text = string.Empty;
+            return;
+        }
+
+        LabGameStatsInstance.Text = instance.Name;
+        LabGameStatsPlay.Text = Loc.F("已启动 {0} 次", Math.Max(0, instance.PlayCount));
+
+        var seconds = Math.Max(0, instance.PlaySeconds);
+        var duration = seconds >= 3600
+            ? Loc.F("{0} 小时 {1} 分钟", seconds / 3600, seconds % 3600 / 60)
+            : seconds >= 60
+                ? Loc.F("{0} 分钟", seconds / 60)
+                : Loc.T("不足 1 分钟");
+
+        LabGameStatsTime.Text = instance.PlayCount <= 0 ? Loc.T("累计游玩：—") : Loc.F("累计游玩 {0}", duration);
+        LabGameStatsLast.Text = instance.LastLaunchedAt is null
+            ? Loc.T("最近启动：从未启动")
+            : Loc.F("最近启动：{0:yyyy-MM-dd HH:mm}", instance.LastLaunchedAt.Value);
     }
 
     /// <summary>
@@ -1051,7 +1376,8 @@ public partial class PageHome : LauncherPage
         ApplyVisibility();
         RefreshExtraWidgets();
 
-        var instances = InstanceManager.All;
+        // 置顶实例始终排在前面，方便在主页直接切换
+        var instances = InstanceManager.All.OrderByDescending(instance => instance.Pinned).ToList();
         var hasInstance = instances.Count > 0;
 
         RefreshBanner();
@@ -1111,16 +1437,29 @@ public partial class PageHome : LauncherPage
             => show ? new GridLength(ratio, GridUnitType.Star) : new GridLength(0);
     }
 
-    /// <summary>横幅：按时段的问候语 + 一句话状态摘要（有实例说实例名与路径可用性，没实例引导去创建）。</summary>
+    /// <summary>横幅：按时段的问候语（支持自定义问候语与昵称）+ 一句话状态摘要（有实例说实例名与路径可用性，没实例引导去创建）。</summary>
     private void RefreshBanner()
     {
-        LabGreeting.Text = DateTime.Now.Hour switch
+        var settings = SettingsStore.Current;
+        var customGreeting = (settings.HomeGreetingText ?? string.Empty).Trim();
+        var nickname = (settings.HomeGreetingName ?? string.Empty).Trim();
+
+        if (customGreeting.Length > 0)
         {
-            >= 5 and < 12 => Loc.T("早上好"),
-            >= 12 and < 18 => Loc.T("下午好"),
-            >= 18 and < 23 => Loc.T("晚上好"),
-            _ => Loc.T("夜深了")
-        };
+            LabGreeting.Text = customGreeting;
+        }
+        else
+        {
+            var baseGreeting = DateTime.Now.Hour switch
+            {
+                >= 5 and < 12 => Loc.T("早上好"),
+                >= 12 and < 18 => Loc.T("下午好"),
+                >= 18 and < 23 => Loc.T("晚上好"),
+                _ => Loc.T("夜深了")
+            };
+
+            LabGreeting.Text = nickname.Length > 0 ? Loc.F("{0}，{1}", baseGreeting, nickname) : baseGreeting;
+        }
 
         var instance = InstanceManager.Current;
 
@@ -1130,7 +1469,7 @@ public partial class PageHome : LauncherPage
                 ? Loc.F("当前实例「{0}」正在运行中。", instance.Name)
                 : instance.IsValid
                     ? Loc.F("当前实例「{0}」已就绪，游戏目录可用。", instance.Name)
-                    : Loc.F("当前实例「{0}」的游戏目录不可用，请到「游戏实例」页检查路径。", instance.Name);
+                    : Loc.F("当前实例「{0}」的游戏目录不可用，请到「实例管理」里检查路径。", instance.Name);
     }
 
     private void RefreshCurrentInstance()
@@ -1183,16 +1522,16 @@ public partial class PageHome : LauncherPage
 
         if (running)
         {
-            SetState(Loc.T("运行中"), "Status.Success", "Accent.Faint", "Accent.Base");
+            SetState(Loc.T("运行中"), "Status.Success", "Accent.Faint", "Accent.Base", false);
             StartPulse();
         }
         else
         {
             StopPulse();
 
-            if (starting) SetState(Loc.T("启动中"), "Accent.Base", "Accent.Faint", "Accent.Base");
-            else if (instance is { IsValid: true }) SetState(Loc.T("就绪"), "Accent.Base", "Accent.Faint", "Status.Success");
-            else SetState(Loc.T("目录不可用"), "Status.Danger", "Status.DangerSoft", "Status.Danger");
+            if (starting) SetState(Loc.T("启动中"), "Accent.Base", "Accent.Faint", "Accent.Base", false);
+            else if (instance is { IsValid: true }) SetState(Loc.T("就绪"), "Accent.Base", "Accent.Faint", "Status.Success", false);
+            else SetState(Loc.T("目录不可用"), "Status.Danger", "Status.DangerSoft", "Status.Danger", true);
         }
 
         LabLaunch.Text = running
@@ -1234,12 +1573,14 @@ public partial class PageHome : LauncherPage
             }
         }
 
-        void SetState(string text, string foregroundKey, string backgroundKey, string dotKey)
+        void SetState(string text, string foregroundKey, string backgroundKey, string dotKey, bool abnormal)
         {
             LabState.Text = text;
             LabState.SetResourceReference(TextBlock.ForegroundProperty, foregroundKey);
             BorState.SetResourceReference(Border.BackgroundProperty, backgroundKey);
             BorStateDot.SetResourceReference(Border.BackgroundProperty, dotKey);
+            // 状态标签只留给异常状态，正常/运行中由按钮文案表达
+            BorState.Visibility = abnormal ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -1269,6 +1610,12 @@ public partial class PageHome : LauncherPage
         if (CalDays is null) return;
 
         LabCalendarTitle.Text = $"{_calendarMonth:yyyy 年 M 月}";
+
+        // 月份和今天都没变时，切回主页不必把整月日期格重新创建一遍
+        var key = $"{_calendarMonth:yyyyMM}|{DateTime.Today:yyyyMMdd}";
+        if (key == _calendarRenderedKey) return;
+
+        _calendarRenderedKey = key;
         BuildMonthGrid();
     }
 
@@ -1291,21 +1638,40 @@ public partial class PageHome : LauncherPage
 #endif
     }
 
-    /// <summary>一格日期：今天=强调色实心块 + 反白文字，本月其余日期=次要文字色，邻月日期=禁用色。</summary>
+    /// <summary>一格日期：今天=强调色实心块 + 反白文字，本月其余日期=次要文字色，邻月日期=禁用色；下方显示农历 / 节气 / 节日。</summary>
     private FrameworkElement BuildDayCell(DateTime date, DateTime today)
     {
         var inMonth = date.Month == _calendarMonth.Month && date.Year == _calendarMonth.Year;
         var isToday = date.Date == today.Date;
 
+        var lunar = LunarCalendarService.Describe(date);
+        var hasSpecial = lunar.FestivalName is not null || lunar.SolarTerm is not null;
+        var subText = lunar.CellText;
+
         var text = new TextBlock { Text = date.Day.ToString(), FontSize = 11.5 };
         if (TryFindResource("CalendarDay") as Style is { } style) text.Style = style;
+
+        var sub = new TextBlock
+        {
+            Text = subText,
+            FontSize = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, -1, 0, 0)
+        };
+
+        var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        panel.Children.Add(text);
+        panel.Children.Add(sub);
 
         var cell = new Border
         {
             Margin = new Thickness(1.5),
-            MinHeight = 21,
+            MinHeight = 31,
             CornerRadius = TryFindResource("Radius.Small") is CornerRadius radius ? radius : new CornerRadius(6),
-            Child = text
+            Child = panel,
+            ToolTip = Loc.F("{0:yyyy-MM-dd} · 农历{1}{2}", date, lunar.LunarFullText,
+                hasSpecial ? Loc.F(" · {0}", lunar.CellText) : string.Empty)
         };
 
         // 无障碍名称：UIA 读得到「今天 / 具体哪一天」，无脚本也能确认高亮的是不是今天。
@@ -1318,11 +1684,14 @@ public partial class PageHome : LauncherPage
         {
             text.FontWeight = FontWeights.Bold;
             text.SetResourceReference(TextBlock.ForegroundProperty, "Text.OnAccent");
+            sub.SetResourceReference(TextBlock.ForegroundProperty, "Text.OnAccent");
             cell.SetResourceReference(Border.BackgroundProperty, "Accent.Bright");
             return cell;
         }
 
         text.SetResourceReference(TextBlock.ForegroundProperty, inMonth ? "Text.Secondary" : "Text.Disabled");
+        sub.SetResourceReference(TextBlock.ForegroundProperty,
+            !inMonth ? "Text.Disabled" : hasSpecial ? "Accent.Base" : "Text.Tertiary");
         return cell;
     }
 
@@ -1722,8 +2091,8 @@ public partial class PageHome : LauncherPage
 
         try
         {
-            // 只读扫描扩展目录（不存在就返回空，绝不创建目录）
-            ExtensionStore.Reload();
+            // 只读扫描扩展目录（不存在就返回空，绝不创建目录）；放后台，避免扩展多时卡住主页切换
+            await Task.Run(ExtensionStore.Reload);
 
             var widgets = ExtensionStore.Widgets;
 
@@ -1869,7 +2238,68 @@ public partial class PageHome : LauncherPage
     // ————— 操作 —————
 
     private void OnGoCreateClick(object sender, RoutedEventArgs e)
-        => (Window.GetWindow(this) as MainWindow)?.SwitchToPage(NavPages.Instances);
+        => (Window.GetWindow(this) as MainWindow)?.OpenInstanceManager(0);
+
+    /// <summary>打开当前实例的存档目录（Saved Games 存在就打开它，否则打开游戏运行目录）。</summary>
+    private void OnOpenSaveFolderClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null)
+        {
+            Notify(Loc.T("还没有可用的当前实例。"), Loc.T("存档目录"), MessageBoxImage.Information);
+            return;
+        }
+
+        var root = instance.EffectiveGameDir;
+        var saved = Path.Combine(root, "Saved Games");
+        var target = Directory.Exists(saved) ? saved : root;
+
+        if (!Directory.Exists(target))
+        {
+            Notify(Loc.F("存档目录不存在：\n{0}", target), Loc.T("存档目录"), MessageBoxImage.Information);
+            return;
+        }
+
+        ShellHelper.OpenFolder(target);
+    }
+
+    /// <summary>一键备份当前实例的存档与对局记录。</summary>
+    private async void OnBackupSaveClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null)
+        {
+            Notify(Loc.T("还没有可用的当前实例。"), Loc.T("备份存档"), MessageBoxImage.Information);
+            return;
+        }
+
+        var owner = Window.GetWindow(this);
+        var progress = ProgressWindow.Open(owner, Loc.T("备份存档"), Loc.T("正在备份存档…"),
+            indeterminate: true, canCancel: false);
+
+        bool ok;
+        string message;
+
+        try
+        {
+            (ok, message) = await Task.Run(() =>
+            {
+                var success = SaveGameService.Backup(instance, auto: false, out var result);
+                return (success, result);
+            });
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Notify(Loc.F("备份存档失败：{0}", ex.Message), Loc.T("备份存档"), MessageBoxImage.Warning);
+            return;
+        }
+
+        progress.Finish();
+
+        if (ok) Notify(message, Loc.T("备份存档"), MessageBoxImage.Information);
+        else Notify(message, Loc.T("备份存档"), MessageBoxImage.Warning);
+    }
 
     private void OnSwitchRowClick(object sender, MouseButtonEventArgs e)
     {
@@ -1896,13 +2326,13 @@ public partial class PageHome : LauncherPage
         Refresh();
     }
 
-    /// <summary>简洁模式的启动按钮：没有实例时跳去「游戏实例」页，其余与主启动按钮完全一致。</summary>
+    /// <summary>简洁模式的启动按钮：没有实例时跳去「实例管理」，其余与主启动按钮完全一致。</summary>
     private void OnSimpleLaunchClick(object sender, RoutedEventArgs e)
     {
         if (InstanceManager.Current is null)
         {
             PopSimpleSwitch.IsOpen = false;
-            (Window.GetWindow(this) as MainWindow)?.SwitchToPage(NavPages.Instances);
+            (Window.GetWindow(this) as MainWindow)?.OpenInstanceManager(0);
             return;
         }
 
@@ -1941,7 +2371,7 @@ public partial class PageHome : LauncherPage
             {
                 if (error is null) return;
 
-                Notify(error, Loc.T("启动游戏"), MessageBoxImage.Warning);
+                // 失败原因由「启动失败自动诊断」弹窗展示
                 Log.Warn(Loc.F("启动游戏失败：{0}", error));
                 return;
             }

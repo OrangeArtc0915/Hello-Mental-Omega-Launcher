@@ -195,10 +195,11 @@ public static class BackupService
                 return new BackupOutcome(false, true, Loc.T("备份已取消"), 0, 0, 0);
             }
 
-            // 完整性校验：文件数不能为 0；体积差异超过容差只记警告（源目录可能正在变化）
+            // 完整性校验：文件数不能为 0；体积差异超过容差只记警告（源目录可能正在变化）。
+            // 文件数直接用本次复制结果，避免再把整个备份目录扫描一遍。
             var sourceSize = DirectoryCopier.GetSize(sourceDirectory);
             var backupSize = DirectoryCopier.GetSize(staging);
-            var fileCount = DirectoryCopier.CountFiles(staging);
+            var fileCount = summary.Total - summary.Failed;
 
             if (fileCount == 0)
             {
@@ -303,6 +304,8 @@ public static class BackupService
             if (summary.Failed > 0)
                 Log.Warn(Loc.F("原版备份：有 {0}/{1} 个文件复制失败", summary.Failed, summary.Total));
 
+            var backupSize = DirectoryCopier.GetSize(staging);
+
             WriteInfo(staging, new BackupInfo
             {
                 Type = "original",
@@ -310,7 +313,9 @@ public static class BackupService
                 SourceInstanceId = "original",
                 SourcePath = sourceDirectory,
                 FileCount = summary.Total,
-                FailedCount = summary.Failed
+                FailedCount = summary.Failed,
+                SourceSizeBytes = backupSize,
+                BackupSizeBytes = backupSize
             });
 
             Publish(staging, OriginalBackupPath);
@@ -321,8 +326,7 @@ public static class BackupService
 
             Log.Info(Loc.F("原版备份完成：{0} 个文件 → {1}", summary.Total, OriginalBackupPath));
 
-            return new BackupOutcome(true, false, message, summary.Total, summary.Failed,
-                DirectoryCopier.GetSize(OriginalBackupPath));
+            return new BackupOutcome(true, false, message, summary.Total, summary.Failed, backupSize);
         }
         catch (OperationCanceledException)
         {
@@ -488,8 +492,13 @@ public static class BackupService
     private static BackupEntry BuildEntry(BackupKind kind, string name, string directory)
     {
         var info = ReadInfo(directory);
-        var fileCount = DirectoryCopier.CountFiles(directory);
-        var size = DirectoryCopier.GetSize(directory, excludeBackupInfo: true);
+
+        // 备份是只读快照：元数据里已有文件数与体积时直接使用，列表刷新不再逐个遍历大备份目录
+        var hasFastInfo = info is { FileCount: > 0, BackupSizeBytes: > 0 };
+        var fileCount = hasFastInfo
+            ? info!.FileCount
+            : info is { FileCount: > 0 } ? info.FileCount : DirectoryCopier.CountFiles(directory);
+        var size = hasFastInfo ? info!.BackupSizeBytes : DirectoryCopier.GetSize(directory, excludeBackupInfo: true);
 
         DateTime? created = info?.CreatedAt;
 

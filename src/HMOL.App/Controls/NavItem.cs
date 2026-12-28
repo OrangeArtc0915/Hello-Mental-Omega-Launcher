@@ -9,16 +9,14 @@ using HMOL.App.Theme;
 namespace HMOL.App.Controls;
 
 /// <summary>
-/// 左侧导航项。选中态由背景、图标文字颜色与左侧竖条共同表达；
+/// 左侧导航项。选中态由背景和图标文字颜色表达；
 /// 静止态一律走资源引用，主题切换后自动跟随。
 /// </summary>
 public class NavItem : RadioButton
 {
     private Border? _back;
-    private Border? _indicator;
     private SvgIcon? _icon;
     private TextBlock? _text;
-    private ScaleTransform? _indicatorScale;
 
     public static readonly DependencyProperty IconProperty = DependencyProperty.Register(
         nameof(Icon), typeof(string), typeof(NavItem),
@@ -66,16 +64,8 @@ public class NavItem : RadioButton
         base.OnApplyTemplate();
 
         _back = GetTemplateChild("Back") as Border;
-        _indicator = GetTemplateChild("Indicator") as Border;
         _icon = GetTemplateChild("IconElement") as SvgIcon;
         _text = GetTemplateChild("TextElement") as TextBlock;
-
-        if (_indicator is not null)
-        {
-            _indicator.RenderTransformOrigin = new Point(0.5, 0.5);
-            _indicatorScale = new ScaleTransform(1, IsChecked == true ? 1 : 0);
-            _indicator.RenderTransform = _indicatorScale;
-        }
 
         SyncIcon();
         SyncText();
@@ -140,14 +130,5 @@ public class NavItem : RadioButton
 
         _icon?.SetResourceReference(SvgIcon.IconBrushProperty, foregroundKey);
         _text?.SetResourceReference(TextBlock.ForegroundProperty, foregroundKey);
-
-        if (_indicatorScale is null) return;
-
-        var to = selected ? 1d : 0d;
-        if (animate && AnimationEngine.IsEnabled)
-            AnimationEngine.ScaleY(_indicatorScale, to, selected ? 260 : 150,
-                selected ? Ease.OutBack : Ease.OutFluent);
-        else
-            _indicatorScale.ScaleY = to;
     }
 }
