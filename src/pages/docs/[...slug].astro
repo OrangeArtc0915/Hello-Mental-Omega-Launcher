@@ -60,21 +60,25 @@ const siblings = docs
 			>
 				<a class="link text-[var(--primary)]" href={docsUrl()}>文档</a>
 				<span aria-hidden="true">/</span>
-				<span>{section ? section.title : entry.data.section}</span>
+				<a class="link text-[var(--primary)]" href={docsUrl()}>
+					{section ? section.title : entry.data.section}
+				</a>
 			</div>
 
 			<!-- 标题 -->
-			<div class="relative">
-				<h1
+			<div class="relative onload-animation">
+				<div
 					data-pagefind-body
 					data-pagefind-weight="10"
 					data-pagefind-meta="title"
 					class="transition w-full block font-bold mb-4
 						text-3xl md:text-[2.25rem]/[2.75rem]
-						text-black/90 dark:text-white/90"
+						text-black/90 dark:text-white/90
+						md:before:w-1 before:h-5 before:rounded-md before:bg-[var(--primary)]
+						before:absolute before:top-[0.75rem] before:left-[-1.125rem]"
 				>
 					{entry.data.title}
-				</h1>
+				</div>
 			</div>
 
 			<div
@@ -83,7 +87,7 @@ const siblings = docs
 			</div>
 
 			<!-- 正文 -->
-			<Markdown class="mb-6 markdown-content">
+			<Markdown class="mb-6 markdown-content onload-animation">
 				<Content />
 			</Markdown>
 
@@ -120,12 +124,15 @@ const siblings = docs
 	<div
 		class="flex flex-col md:flex-row justify-between mb-4 gap-4 overflow-hidden w-full"
 	>
-		{
-			prev ? (
-				<a
-					href={docsUrl(docSlug(prev.id))}
-					class="w-full font-bold overflow-hidden active:scale-95"
-				>
+		<a
+			href={prev ? docsUrl(docSlug(prev.id)) : "#"}
+			class:list={[
+				"w-full font-bold overflow-hidden active:scale-95",
+				{ "pointer-events-none": !prev },
+			]}
+		>
+			{
+				prev && (
 					<div class="btn-card rounded-2xl w-full h-[3.75rem] max-w-full px-4 flex items-center !justify-start gap-4">
 						<Icon
 							name="material-symbols:chevron-left-rounded"
@@ -135,18 +142,19 @@ const siblings = docs
 							上一篇 · {prev.data.title}
 						</div>
 					</div>
-				</a>
-			) : (
-				<div class="hidden md:block w-full" aria-hidden="true" />
-			)
-		}
+				)
+			}
+		</a>
 
-		{
-			next ? (
-				<a
-					href={docsUrl(docSlug(next.id))}
-					class="w-full font-bold overflow-hidden active:scale-95"
-				>
+		<a
+			href={next ? docsUrl(docSlug(next.id)) : "#"}
+			class:list={[
+				"w-full font-bold overflow-hidden active:scale-95",
+				{ "pointer-events-none": !next },
+			]}
+		>
+			{
+				next && (
 					<div class="btn-card rounded-2xl w-full h-[3.75rem] max-w-full px-4 flex items-center !justify-end gap-4">
 						<div class="overflow-hidden transition overflow-ellipsis whitespace-nowrap max-w-[calc(100%_-_3rem)] text-black/75 dark:text-white/75">
 							下一篇 · {next.data.title}
@@ -156,10 +164,8 @@ const siblings = docs
 							class="text-[2rem] text-[var(--primary)]"
 						/>
 					</div>
-				</a>
-			) : (
-				<div class="hidden md:block w-full" aria-hidden="true" />
-			)
-		}
+				)
+			}
+		</a>
 	</div>
 </MainGridLayout>

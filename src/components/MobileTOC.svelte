@@ -342,7 +342,8 @@ if (typeof window !== "undefined") {
 		background: var(--btn-plain-bg-active);
 		color: var(--primary);
 		font-weight: 600;
-		padding-left: 12px;
+		border-left: 3px solid var(--primary);
+		padding-left: 9px;
 	}
 
 	/* 不同级别的标题缩进 */

@@ -2,7 +2,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { footerConfig } from "../config";
+import { footerConfig, profileConfig } from "../config";
+import { navigateToPage } from "../utils/navigation-utils";
+import { url } from "../utils/url-utils";
 
 const currentYear = new Date().getFullYear();
 
@@ -24,13 +26,17 @@ if (footerConfig.enable) {
 }
 ---
 
-<div class="transition border-t border-black/10 dark:border-white/15 mt-10 mb-8 border-dashed mx-8 md:mx-32"></div>
-<div class="transition mb-10 flex flex-col items-center justify-center px-6">
+<!--<div class="border-t border-[var(&#45;&#45;primary)] mx-16 border-dashed py-8 max-w-[var(&#45;&#45;page-width)] flex flex-col items-center justify-center px-6">-->
+<div class="transition border-t border-black/10 dark:border-white/15 my-10 border-dashed mx-32"></div>
+<!--<div class="transition bg-[oklch(92%_0.01_var(&#45;&#45;hue))] dark:bg-black rounded-2xl py-8 mt-4 mb-8 flex flex-col items-center justify-center px-6">-->
+<div class="transition border-dashed border-[oklch(85%_0.01_var(--hue))] dark:border-white/15 rounded-2xl mb-12 flex flex-col items-center justify-center px-6">
     <div class="transition text-50 text-sm text-center">
         {customFooterHtml && (
             <div class="mb-2" set:html={customFooterHtml}></div>
         )}
-        &copy; {currentYear} HMOL Contributors · PolyForm Noncommercial 1.0.0 · <a class="transition link text-[var(--primary)] font-medium" target="_blank" rel="noopener" href="https://github.com/OrangeArtc0915/Hello-Mental-Omega-Launcher">GitHub</a><br>
-        HMOL 是独立第三方启动器，与 EA 及 Mental Omega 开发团队无关联。
+        &copy; <span id="copyright-year">{currentYear}</span> HMOL Contributors. / PolyForm Noncommercial 1.0.0（免费非商业使用）. /
+        <a class="transition link text-[var(--primary)] font-medium" target="_blank" href="https://github.com/OrangeArtc0915/Hello-Mental-Omega-Launcher">GitHub</a><br>
+        HMOL 独立第三方启动器，与 EA 及 Mental Omega 开发团队无关联。
+
     </div>
 </div>

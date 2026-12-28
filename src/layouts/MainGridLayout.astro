@@ -2,11 +2,13 @@
 import BackToTop from "@components/control/BackToTop.astro";
 import Footer from "@components/Footer.astro";
 import Navbar from "@components/Navbar.astro";
+import SideBar from "@components/widget/SideBar.astro";
 import type { MarkdownHeading } from "astro";
 import { Icon } from "astro-icon/components";
 import FullscreenWallpaper from "../components/misc/FullscreenWallpaper.astro";
 import IconifyLoader from "../components/misc/IconifyLoader.astro";
 import ImageWrapper from "../components/misc/ImageWrapper.astro";
+import TypewriterText from "../components/TypewriterText.astro";
 import TOC from "../components/widget/TOC.astro";
 import {
 	fullscreenWallpaperConfig,
@@ -18,6 +20,7 @@ import {
 	BANNER_HEIGHT_EXTEND,
 	MAIN_PANEL_OVERLAPS_BANNER_HEIGHT,
 } from "../constants/constants";
+import { widgetManager } from "../utils/widget-manager";
 import { pathsEqual, url } from "../utils/url-utils";
 import Layout from "./Layout.astro";
 
@@ -117,9 +120,47 @@ const mobileNonHomeMainTop = !isHomePage ? "5.5rem" : mainPanelTop;
 // 当banner被禁用时，主内容区域应该始终从顶栏下面开始
 const finalMainPanelTop = siteConfig.banner.enable ? mainPanelTop : "5.5rem";
 
-// 产品官网布局：单列主内容，不再渲染博客侧边栏
-const gridCols = "grid-cols-1";
-const mainContentClass = "transition-swup-fade overflow-hidden w-full col-span-1";
+// 检查侧边栏是否启用，动态调整网格布局
+// 全局启用状态
+const globalSidebarEnabled = sidebarLayoutConfig.enable;
+// 侧边栏位置配置
+const sidebarPosition = sidebarLayoutConfig.position || "left";
+// 响应式配置：不同设备上的侧边栏显示状态
+const mobileShowSidebar =
+	globalSidebarEnabled && widgetManager.shouldShowSidebar("mobile");
+const tabletShowSidebar =
+	globalSidebarEnabled && widgetManager.shouldShowSidebar("tablet");
+const desktopShowSidebar =
+	globalSidebarEnabled && widgetManager.shouldShowSidebar("desktop");
+
+// 动态网格布局类名 - 根据侧边栏位置调整列宽
+const gridCols = `
+	${mobileShowSidebar ? "grid-cols-1" : "grid-cols-1"}
+	${tabletShowSidebar ? (sidebarPosition === "right" ? "md:grid-cols-[1fr_17.5rem]" : "md:grid-cols-[17.5rem_1fr]") : "md:grid-cols-1"}
+	${desktopShowSidebar ? (sidebarPosition === "right" ? "lg:grid-cols-[1fr_17.5rem]" : "lg:grid-cols-[17.5rem_1fr]") : "lg:grid-cols-1"}
+`
+	.trim()
+	.replace(/\s+/g, " ");
+
+// 侧边栏容器类名 - 根据位置调整grid-column
+const sidebarClass = `
+	mb-4 row-start-2 row-end-3 col-span-2 onload-animation
+	${mobileShowSidebar ? "block" : "hidden"}
+	${tabletShowSidebar ? `md:block md:row-start-1 md:row-end-2 md:max-w-[17.5rem] ${sidebarPosition === "right" ? "md:col-start-2 md:col-end-3" : "md:col-start-1 md:col-end-2"}` : "md:hidden"}
+	${desktopShowSidebar ? `lg:block lg:row-start-1 lg:row-end-2 lg:max-w-[17.5rem] ${sidebarPosition === "right" ? "lg:col-start-2 lg:col-end-3" : "lg:col-start-1 lg:col-end-2"}` : "lg:hidden"}
+`
+	.trim()
+	.replace(/\s+/g, " ");
+
+// 主内容区域类名 - 根据侧边栏位置调整grid-column
+const mainContentClass = `
+	transition-swup-fade overflow-hidden w-full
+	${mobileShowSidebar ? "col-span-2" : "col-span-1"}
+	${tabletShowSidebar ? `${sidebarPosition === "right" ? "md:col-start-1 md:col-end-2" : "md:col-start-2 md:col-end-3"}` : "md:col-span-1"}
+	${desktopShowSidebar ? `${sidebarPosition === "right" ? "lg:col-start-1 lg:col-end-2" : "lg:col-start-2 lg:col-end-3"}` : "lg:col-span-1"}
+`
+	.trim()
+	.replace(/\s+/g, " ");
 
 // 检查是否应该启用半透明效果
 const shouldEnableTransparency =
@@ -152,7 +193,7 @@ const transparentClass = shouldEnableTransparency
 
 <!-- Navbar -->
 <slot slot="head" name="head"></slot>
-<div id="top-row" class="z-50 pointer-events-none sticky top-0 max-w-[var(--page-width)] px-0 md:px-4 mx-auto" class:list={[""]}>
+<div id="top-row" class="z-50 pointer-events-none relative transition-all duration-700 max-w-[var(--page-width)] px-0 md:px-4 mx-auto" class:list={[""]}>
     <div id="navbar-wrapper" class="pointer-events-auto sticky top-0 transition-all">
         <Navbar></Navbar>
     </div>
@@ -243,9 +284,18 @@ const transparentClass = shouldEnableTransparency
                     {siteConfig.banner.homeText?.subtitle && (
                         <h2 class="banner-subtitle text-xl lg:text-3xl text-white/90 drop-shadow-md">
                             <span class="inline-block min-h-[1.2em]">
-                                {Array.isArray(siteConfig.banner.homeText.subtitle)
-                                    ? siteConfig.banner.homeText.subtitle[0]
-                                    : siteConfig.banner.homeText.subtitle}
+                                {siteConfig.banner.homeText.typewriter?.enable ? (
+                                    <TypewriterText 
+                                        text={siteConfig.banner.homeText.subtitle}
+                                        speed={siteConfig.banner.homeText.typewriter.speed}
+                                        deleteSpeed={siteConfig.banner.homeText.typewriter.deleteSpeed}
+                                        pauseTime={siteConfig.banner.homeText.typewriter.pauseTime}
+                                    />
+                                ) : (
+                                    Array.isArray(siteConfig.banner.homeText.subtitle) 
+                                        ? siteConfig.banner.homeText.subtitle[0] 
+                                        : siteConfig.banner.homeText.subtitle
+                                )}
                             </span>
                         </h2>
                     )}
@@ -314,7 +364,7 @@ const transparentClass = shouldEnableTransparency
 <div class={`absolute w-full z-30 pointer-events-none ${mobileNonHomeBannerClass ? 'mobile-main-no-banner' : ''} ${!siteConfig.banner.enable ? 'no-banner-layout' : ''} ${transparentClass}`} style={`top: ${finalMainPanelTop}`}>
     <!-- The pointer-events-none here prevent blocking the click event of the TOC -->
     <div class="relative max-w-[var(--page-width)] mx-auto pointer-events-auto">
-        <div id="main-grid" class={`w-full left-0 right-0 grid ${gridCols} mx-auto gap-4 px-2 md:px-4 mobile-no-sidebar`}
+        <div id="main-grid" class={`transition duration-700 w-full left-0 right-0 grid ${gridCols} grid-rows-[auto_1fr_auto] lg:grid-rows-[auto] mx-auto gap-4 px-2 md:px-4 ${!mobileShowSidebar ? 'mobile-no-sidebar' : ''}`}
         >
             <!-- Banner image credit -->
             {hasBannerCredit && <a href={siteConfig.banner.credit.url} id="banner-credit" target="_blank" rel="noopener" aria-label="Visit image source"
@@ -330,18 +380,20 @@ const transparentClass = shouldEnableTransparency
             </a>}
 
 
+            {(mobileShowSidebar || tabletShowSidebar || desktopShowSidebar) && <SideBar class={`${sidebarClass} ${transparentClass}`} headings={headings}></SideBar>}
+
             <main id="swup-container" class={`${mainContentClass} transition-main`}>
-                <div id="content-wrapper" class="transition-leaving">
+                <div id="content-wrapper" class="onload-animation transition-leaving">
                     <!-- the overflow-hidden here prevent long text break the layout-->
                     <!-- make id different from windows.swup global property -->
                     <slot></slot>
-                    <div class="footer hidden lg:block">
+                    <div class="footer col-span-2 onload-animation hidden lg:block">
                         <Footer></Footer>
                     </div>
                 </div>
             </main>
 
-            <div class="footer block lg:hidden">
+            <div class="footer col-span-2 onload-animation block lg:hidden">
                 <Footer></Footer>
             </div>
         </div>

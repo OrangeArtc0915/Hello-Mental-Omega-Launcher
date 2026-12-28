@@ -71,11 +71,32 @@ html.is-animating .transition-swup-fade {
     }
 }
 
-/* 内容直接以最终状态服务端渲染，不再用加载动画先隐藏再淡入 */
-.onload-animation,
-.onload-animation-fade-in {
-    opacity: 1;
+/* 页面加载动画 - yukina风格 */
+.onload-animation {
+    opacity: 0;
+    animation: fade-in-up 300ms ease-out forwards;
 }
+
+.onload-animation-fade-in {
+    opacity: 0;
+    animation: fade-in 300ms ease-in forwards;
+}
+
+@keyframes fade-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+/* 渐进式动画延迟 */
+.onload-animation:nth-child(1) { animation-delay: 0ms; }
+.onload-animation:nth-child(2) { animation-delay: 50ms; }
+.onload-animation:nth-child(3) { animation-delay: 100ms; }
+.onload-animation:nth-child(4) { animation-delay: 150ms; }
+.onload-animation:nth-child(5) { animation-delay: 200ms; }
 
 /* 特殊元素的动画 */
 .transition-slide-in {

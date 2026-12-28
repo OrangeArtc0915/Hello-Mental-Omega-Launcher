@@ -4,7 +4,9 @@ import "@fontsource/roboto/latin-400.css";
 import "@fontsource/roboto/latin-700.css";
 
 import ConfigCarrier from "@components/ConfigCarrier.astro";
+import MusicPlayer from "@components/widget/MusicPlayer.svelte";
 import { profileConfig, siteConfig } from "@/config";
+import { widgetConfigs } from "../config";
 import { umamiConfig } from "../config.ts";
 import {
 	BANNER_HEIGHT,
@@ -16,7 +18,8 @@ import {
 	PAGE_WIDTH,
 } from "../constants/constants";
 import { defaultFavicons } from "../constants/icon";
-import type { Favicon } from "../types/config";
+import { HMOL } from "../constants/hmol";
+import type { Favicon, SakuraConfig } from "../types/config";
 import { pathsEqual, url } from "../utils/url-utils";
 
 import "katex/dist/katex.css";
@@ -24,6 +27,7 @@ import "../styles/mobile-navbar.css";
 import "../styles/wallpaper-navbar-transparent.css";
 import "../styles/fancybox-custom.css";
 import "../styles/mobile-transition-fix.css";
+import "../styles/mobile-post-list-fix.css";
 
 
 interface Props {
@@ -132,6 +136,11 @@ const bannerOffset =
 
 const umamiEnabled = umamiConfig.enabled || false;
 const umamiScripts = umamiConfig.scripts || ""; // 获取Umami scripts配置
+
+// 看板娘：资源目录与站点根。baseUrl 显式给出，不依赖 document.currentScript，
+// 这样才能把 loader 推迟到首屏之后再动态注入（见下方脚本）。
+const fireflyBase = `${import.meta.env.BASE_URL}firefly-live2d/`;
+const siteHome = import.meta.env.BASE_URL;
 ---
 
 <!DOCTYPE html>
@@ -228,10 +237,18 @@ const umamiScripts = umamiConfig.scripts || ""; // 获取Umami scripts配置
 
 		<slot name="head"></slot>
 
+		<!-- 看板娘样式：写进 head 而不是让 loader 运行时注入，
+		     否则 Swup 切换页面替换 head 时会把它清掉，模型会丢失 position:fixed -->
+		<link rel="stylesheet" href={`${fireflyBase}firefly.css`} />
+
 		<link rel="alternate" type="application/rss+xml" title={profileConfig.name} href={`${Astro.site}rss.xml`}/>
 
 		<!-- Umami Analytics -->
 		{umamiEnabled && umamiScripts && <Fragment set:html={umamiScripts} />}
+
+		<!-- 引入全局处理脚本 -->
+		<script src={url("/js/timeline-scroll-handler.js")} defer></script>
+		<script src={url("/js/skills-progress-handler.js")} defer></script>
 </head>
 	<body class=" min-h-screen " class:list={[{"lg:is-home": isHomePage, "enable-banner": enableBanner, "zen-maru-gothic-enabled": siteConfig.font.zenMaruGothic.enable, "hanalei-enabled": siteConfig.font.hanalei.enable}]}
 		  data-overlayscrollbars-initialize
@@ -242,9 +259,410 @@ const umamiScripts = umamiConfig.scripts || ""; // 获取Umami scripts配置
 		<ConfigCarrier></ConfigCarrier>
 		<slot />
 		
+		<!-- Music Player -->
+		<MusicPlayer client:idle />
+		
+		<!-- 看板娘：流萤 Live2D（PixiJS + Cubism 4，资源在 public/firefly-live2d/）
+		     baseUrl 显式写死，不再依赖 document.currentScript，
+		     这样就能把 loader 推迟到首屏之后再动态注入 -->
+		<script is:inline define:vars={{ fireflyBase, siteHome, profileUrl: HMOL.github }}>
+			window.FireflyLive2DConfig = {
+				baseUrl: fireflyBase,
+				side: "left", // 停靠左下角
+				width: 420,
+				height: 620,
+				scale: 0.94,
+				offsetX: -20,
+				offsetY: 12,
+				zIndex: 45, // 低于导航栏，高于正文
+				minWidth: 1025, // 窄屏不加载，省流量
+				allowTouch: false, // 移动端不加载（模型资源约 7 MB）
+				welcome: "欢迎来到 HMOL 官方网站",
+				homeUrl: siteHome,
+				profileUrl: profileUrl,
+				profileHint: "想去 GitHub 看看这个项目吗？点这里就能跳过去~",
+				storageKey: "hmol-firefly-live2d-hidden",
+			};
+
+			// 运行时 + 模型约 7 MB。DOM 一解析完就开始拉，不再等 window.load
+			// （window.load 要等图片全部下完，实测白等 2 秒多）。
+			// 用 fetchPriority=low 让横幅等首屏资源仍然排在前面。
+			(function () {
+				function start() {
+					var s = document.createElement("script");
+					s.src = fireflyBase + "firefly-loader.js";
+					s.async = true;
+					if ("fetchPriority" in s) s.fetchPriority = "low";
+					document.head.appendChild(s);
+				}
+				function schedule() {
+					if ("requestIdleCallback" in window) {
+						requestIdleCallback(start, { timeout: 600 });
+					} else {
+						setTimeout(start, 100);
+					}
+				}
+				if (document.readyState === "loading") {
+					document.addEventListener("DOMContentLoaded", schedule, { once: true });
+				} else {
+					schedule();
+				}
+			})();
+		</script>
+		
 		<!-- increase the page height during page transition to prevent the scrolling animation from jumping -->
 		<div id="page-height-extend" class="hidden h-[300vh]"></div>
 
+		<!-- Sakura Effect -->
+		{(widgetConfigs.sakura as SakuraConfig)?.enable && (
+			<script define:vars={{ sakuraConfig: widgetConfigs.sakura, BASE_URL: import.meta.env.BASE_URL }}>
+				// 樱花对象类
+				class Sakura {
+					constructor(x, y, s, r, a, fn, idx, img, limitArray, config) {
+						this.x = x;
+						this.y = y;
+						this.s = s;
+						this.r = r;
+        				this.a = a;
+						this.fn = fn;
+						this.idx = idx;
+						this.img = img;
+						this.limitArray = limitArray;
+						this.config = config;
+					}
+
+					draw(cxt) {
+						cxt.save();
+						cxt.translate(this.x, this.y);
+						cxt.rotate(this.r);
+						cxt.globalAlpha = this.a;
+						cxt.drawImage(this.img, 0, 0, 40 * this.s, 40 * this.s);
+						cxt.restore();
+					}
+
+					update() {
+						this.x = this.fn.x(this.x, this.y);
+						this.y = this.fn.y(this.y, this.y);
+						this.r = this.fn.r(this.r);
+						this.a = this.fn.a(this.a);
+						
+						// 如果樱花越界或完全透明，重新调整位置
+						if (
+							this.x > window.innerWidth ||
+							this.x < 0 ||
+							this.y > window.innerHeight ||
+							this.y < 0 ||
+							this.a <= 0
+						) {
+							// 如果樱花不做限制
+							if (this.limitArray[this.idx] === -1) {
+								this.resetPosition();
+							}
+							// 否则樱花有限制
+							else {
+								if (this.limitArray[this.idx] > 0) {
+									this.resetPosition();
+									this.limitArray[this.idx]--;
+								}
+							}
+						}
+					}
+
+					resetPosition() {
+						this.r = getRandom('fnr', this.config);
+						if (Math.random() > 0.4) {
+							this.x = getRandom('x', this.config);
+							this.y = 0;
+							this.s = getRandom('s', this.config);
+							this.r = getRandom('r', this.config);
+							this.a = getRandom('a', this.config);
+						} else {
+							this.x = window.innerWidth;
+							this.y = getRandom('y', this.config);
+							this.s = getRandom('s', this.config);
+							this.r = getRandom('r', this.config);
+							this.a = getRandom('a', this.config);
+						}
+					}
+				}
+
+				// 樱花列表类
+				class SakuraList {
+					constructor() {
+						this.list = [];
+					}
+
+					push(sakura) {
+						this.list.push(sakura);
+					}
+
+					update() {
+						for (let i = 0, len = this.list.length; i < len; i++) {
+							this.list[i].update();
+						}
+					}
+
+					draw(cxt) {
+						for (let i = 0, len = this.list.length; i < len; i++) {
+							this.list[i].draw(cxt);
+						}
+					}
+
+					get(i) {
+						return this.list[i];
+					}
+
+					size() {
+						return this.list.length;
+					}
+				}
+
+				// 获取随机值的函数
+				function getRandom(option, config) {
+					let ret;
+					let random;
+
+					switch (option) {
+						case 'x':
+							ret = Math.random() * window.innerWidth;
+							break;
+						case 'y':
+							ret = Math.random() * window.innerHeight;
+							break;
+						case 's':
+							ret = config.size.min + Math.random() * (config.size.max - config.size.min);
+							break;
+						case 'r':
+							ret = Math.random() * 6;
+							break;
+						case 'a':
+							ret = config.opacity.min + Math.random() * (config.opacity.max - config.opacity.min);
+							break;
+						case 'fnx':
+							random = config.speed.horizontal.min + Math.random() * (config.speed.horizontal.max - config.speed.horizontal.min);
+							ret = function (x, y) {
+								return x + random;
+							};
+							break;
+						case 'fny':
+							random = config.speed.vertical.min + Math.random() * (config.speed.vertical.max - config.speed.vertical.min);
+							ret = function (x, y) {
+								return y + random;
+							};
+							break;
+						case 'fnr':
+							ret = function (r) {
+								return r + config.speed.rotation;
+							};
+							break;
+						case 'fna':
+							ret = function (alpha) {
+								return alpha - config.speed.fadeSpeed * 0.01;
+							};
+							break;
+					}
+					return ret;
+				}
+
+				// 樱花管理器类
+				class SakuraManager {
+					constructor(config) {
+						this.config = config;
+						this.canvas = null;
+						this.ctx = null;
+						this.sakuraList = null;
+						this.animationId = null;
+						this.img = null;
+						this.isRunning = false;
+					}
+
+					// 初始化樱花特效
+					async init() {
+						if (!this.config.enable || this.isRunning) {
+							return;
+						}
+
+						// 创建图片对象
+						this.img = new Image();
+						this.img.src = BASE_URL + 'sakura.png'; // 使用樱花图片
+
+						// 等待图片加载完成
+						await new Promise((resolve, reject) => {
+							if (this.img) {
+								this.img.onload = () => resolve();
+								this.img.onerror = () => reject(new Error('Failed to load sakura image'));
+							}
+						});
+
+						this.createCanvas();
+						this.createSakuraList();
+						this.startAnimation();
+						this.isRunning = true;
+					}
+
+					// 创建画布
+					createCanvas() {
+						this.canvas = document.createElement('canvas');
+						this.canvas.height = window.innerHeight;
+						this.canvas.width = window.innerWidth;
+						this.canvas.setAttribute('style', `position: fixed; left: 0; top: 0; pointer-events: none; z-index: ${this.config.zIndex};`);
+						this.canvas.setAttribute('id', 'canvas_sakura');
+						document.body.appendChild(this.canvas);
+						this.ctx = this.canvas.getContext('2d');
+
+						// 监听窗口大小变化
+						window.addEventListener('resize', this.handleResize.bind(this));
+					}
+
+					// 创建樱花列表
+					createSakuraList() {
+						if (!this.img || !this.ctx) return;
+
+						this.sakuraList = new SakuraList();
+						const limitArray = new Array(this.config.sakuraNum).fill(this.config.limitTimes);
+
+						for (let i = 0; i < this.config.sakuraNum; i++) {
+							const randomX = getRandom('x', this.config);
+							const randomY = getRandom('y', this.config);
+							const randomS = getRandom('s', this.config);
+							const randomR = getRandom('r', this.config);
+							const randomA = getRandom('a', this.config);
+							const randomFnx = getRandom('fnx', this.config);
+							const randomFny = getRandom('fny', this.config);
+							const randomFnR = getRandom('fnr', this.config);
+							const randomFnA = getRandom('fna', this.config);
+
+							const sakura = new Sakura(
+								randomX,
+								randomY,
+								randomS,
+								randomR,
+								randomA,
+								{
+									x: randomFnx,
+									y: randomFny,
+									r: randomFnR,
+									a: randomFnA,
+								},
+								i,
+								this.img,
+								limitArray,
+								this.config
+							);
+
+							sakura.draw(this.ctx);
+							this.sakuraList.push(sakura);
+						}
+					}
+
+					// 开始动画
+					startAnimation() {
+						if (!this.ctx || !this.canvas || !this.sakuraList) return;
+
+						const animate = () => {
+							if (!this.ctx || !this.canvas || !this.sakuraList) return;
+
+							this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+							this.sakuraList.update();
+							this.sakuraList.draw(this.ctx);
+							this.animationId = requestAnimationFrame(animate);
+						};
+
+						this.animationId = requestAnimationFrame(animate);
+					}
+
+					// 处理窗口大小变化
+					handleResize() {
+						if (this.canvas) {
+							this.canvas.width = window.innerWidth;
+							this.canvas.height = window.innerHeight;
+						}
+					}
+
+					// 停止樱花特效
+					stop() {
+						if (this.animationId) {
+							cancelAnimationFrame(this.animationId);
+							this.animationId = null;
+						}
+
+						if (this.canvas) {
+							document.body.removeChild(this.canvas);
+							this.canvas = null;
+						}
+
+						window.removeEventListener('resize', this.handleResize.bind(this));
+						this.isRunning = false;
+					}
+
+					// 切换樱花特效
+					toggle() {
+						if (this.isRunning) {
+							this.stop();
+						} else {
+							this.init();
+						}
+					}
+
+					// 更新配置
+					updateConfig(newConfig) {
+						const wasRunning = this.isRunning;
+						if (wasRunning) {
+							this.stop();
+						}
+						this.config = newConfig;
+						if (wasRunning && newConfig.enable) {
+							this.init();
+						}
+					}
+
+					// 获取运行状态
+					getIsRunning() {
+						return this.isRunning;
+					}
+				}
+
+				// 创建全局樱花管理器实例
+				let globalSakuraManager = null;
+
+				// 初始化樱花特效
+				function initSakura(config) {
+					if (globalSakuraManager) {
+						globalSakuraManager.updateConfig(config);
+					} else {
+						globalSakuraManager = new SakuraManager(config);
+						if (config.enable) {
+							globalSakuraManager.init();
+						}
+					}
+				}
+
+				// 樱花特效初始化
+				(function() {
+					// 全局标记，确保樱花特效只初始化一次
+					if (window.sakuraInitialized) {
+						return;
+					}
+					
+					// 初始化樱花特效的函数
+					const setupSakura = () => {
+						if (sakuraConfig.enable && !window.sakuraInitialized) {
+							initSakura(sakuraConfig);
+							window.sakuraInitialized = true;
+						}
+					};
+					
+					// 页面加载完成后初始化樱花特效
+					if (document.readyState === 'loading') {
+						document.addEventListener('DOMContentLoaded', setupSakura);
+					} else {
+						setupSakura();
+					}
+				})();
+			</script>
+		)}
+		
+		
 	</body>
 </html>
 
