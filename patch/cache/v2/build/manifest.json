@@ -1,6 +1,10 @@
 {
-  "generated": "2026-10-25",
+  "generated": "2026-12-31",
   "artifacts": [
-    { "name": "components-extra.zip", "size": 1340543, "sha256": "23247a0ea654241eafe787f7fcb480b39f2132db67ae1f0e237fd97a265d4b13" }
+    {
+      "name": "components-extra.zip",
+      "size": 1528942,
+      "sha256": "b02a1ff0897f493d5d246c803f3b6c6a90bf7fa6f0517ca550f239c1e084287b"
+    }
   ]
 }
