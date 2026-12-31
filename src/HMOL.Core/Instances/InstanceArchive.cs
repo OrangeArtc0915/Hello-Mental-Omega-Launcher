@@ -106,9 +106,9 @@ public static class InstanceArchive
     };
 
     /// <summary>
-    /// 导出实例：游戏目录内容整体打包（对应旧版 export_instance）。
-    /// 支持 .zip（.NET 自带压缩，流式写入）与 .7z（借随包分发的 runtime\7zip\7za.exe）。
-    /// .rar **不支持导出**：RAR 是专有格式，没有可用的写入实现。
+    /// 导出实例：游戏目录内容整体打包为 HMOL 专有实例包（.HMOLp）。
+    /// 外层是带文件头、格式版本与 SHA-256 校验的自定义容器，内部用流式 ZIP 压缩。
+    /// 旧版 .zip / .7z 仍可通过 <see cref="Import"/> 导入。
     /// </summary>
     public static InstanceResult Export(GameInstance instance, string exportPath,
         CompressionLevel level = CompressionLevel.Optimal, IProgress<ProgressSample>? progress = null,
@@ -130,12 +130,10 @@ public static class InstanceArchive
         if (File.Exists(target))
             return new InstanceResult(false, Loc.F("目标文件已存在，请先删除或更换名称：{0}", target));
 
-        if (!ArchiveFormats.IsExportable(target))
+        if (!InstancePackageFormat.HasPackageExtension(target))
         {
-            return new InstanceResult(false, string.Equals(Path.GetExtension(target), ".rar", StringComparison.OrdinalIgnoreCase)
-                ? Loc.T("无法导出为 rar：RAR 是专有格式，没有可用的写入实现（WinRAR 的商业组件不能随包分发）。\n") +
-                  Loc.F("请改用 {0} 导出。", ArchiveFormats.ExportDisplay)
-                : Loc.F("不支持的导出格式，请使用 {0}。", ArchiveFormats.ExportDisplay));
+            return new InstanceResult(false,
+                Loc.F("实例导出只支持 {0} 格式，请使用该扩展名。", InstancePackageFormat.Extension));
         }
 
         var partial = target + ".partial";
@@ -176,76 +174,101 @@ public static class InstanceArchive
 
             if (File.Exists(partial)) File.Delete(partial);
 
-            if (IsSevenZip(target))
+            var header = new InstancePackageHeader
             {
-                var sevenZipError = WriteSevenZip(instance, partial, info, level, progress, token);
+                Name = instance.Name,
+                InstanceId = instance.Id,
+                ExportDate = info.ExportDate,
+                Payload = "zip",
+                Compression = level == CompressionLevel.Fastest ? "fastest" : "optimal",
+                GameFilesCount = files.Count,
+                TotalSizeBytes = totalSize
+            };
 
-                if (sevenZipError is not null) return new InstanceResult(false, sevenZipError);
-            }
-            else
+            byte[] headerHash;
+            long payloadStart;
+            long payloadLength;
+
+            using (var stream = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                using var stream = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
+                headerHash = InstancePackageFormat.WriteHeader(stream, header);
+                payloadStart = stream.Position;
 
-                var infoEntry = archive.CreateEntry(InfoFileName, CompressionLevel.Optimal);
-                using (var entryStream = infoEntry.Open())
-                using (var writer = new StreamWriter(entryStream, System.Text.Encoding.UTF8))
+                using var zipStream = new InstancePackageFormat.OffsetWriteStream(stream, payloadStart);
+                using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
                 {
-                    writer.Write(JsonSerializer.Serialize(info, Options));
-                }
-
-                var finished = 0;
-                var doneBytes = 0L;
-                var lastReported = -1.0;
-                var buffer = new byte[CopyBufferSize];
-
-                // 按字节报进度：几个 GB 的实例里单个大文件很多，按文件报会让进度条长时间不动
-                void Report()
-                {
-                    if (progress is null) return;
-
-                    var value = totalSize > 0
-                        ? Math.Min(1, (double)doneBytes / totalSize)
-                        : (double)finished / files.Count;
-
-                    if (value - lastReported < 0.005) return;
-
-                    lastReported = value;
-                    progress.Report(new ProgressSample(value, doneBytes, totalSize));
-                }
-
-                foreach (var file in files)
-                {
-                    token.ThrowIfCancellationRequested();
-
-                    var entry = archive.CreateEntry($"{GameFilesDirectoryName}/{file.Relative}", level);
-
-                    try
+                    var infoEntry = archive.CreateEntry(InfoFileName, CompressionLevel.Optimal);
+                    using (var entryStream = infoEntry.Open())
+                    using (var writer = new StreamWriter(entryStream, System.Text.Encoding.UTF8))
                     {
-                        using var source = new FileStream(file.Full, FileMode.Open, FileAccess.Read, FileShare.Read,
-                            StreamBufferSize, FileOptions.SequentialScan);
-                        using var destination = entry.Open();
+                        writer.Write(JsonSerializer.Serialize(info, Options));
+                    }
 
-                        int read;
-                        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+                    var finished = 0;
+                    var doneBytes = 0L;
+                    var lastReported = -1.0;
+                    var buffer = new byte[CopyBufferSize];
+
+                    // 按字节报进度：几个 GB 的实例里单个大文件很多，按文件报会让进度条长时间不动
+                    void Report()
+                    {
+                        if (progress is null) return;
+
+                        var value = totalSize > 0
+                            ? Math.Min(1, (double)doneBytes / totalSize)
+                            : (double)finished / files.Count;
+
+                        if (value - lastReported < 0.005) return;
+
+                        lastReported = value;
+                        progress.Report(new ProgressSample(value, doneBytes, totalSize));
+                    }
+
+                    foreach (var file in files)
+                    {
+                        token.ThrowIfCancellationRequested();
+
+                        var entry = archive.CreateEntry($"{GameFilesDirectoryName}/{file.Relative}", level);
+
+                        try
                         {
-                            token.ThrowIfCancellationRequested();
+                            using var source = new FileStream(file.Full, FileMode.Open, FileAccess.Read, FileShare.Read,
+                                StreamBufferSize, FileOptions.SequentialScan);
+                            using var destination = entry.Open();
 
-                            destination.Write(buffer, 0, read);
-                            doneBytes += read;
-                            Report();
+                            int read;
+                            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                token.ThrowIfCancellationRequested();
+
+                                destination.Write(buffer, 0, read);
+                                doneBytes += read;
+                                Report();
+                            }
                         }
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        // 单个文件读不了就跳过，尽量把能导的都导出去（与旧版一致）
-                        Log.Warn(Loc.F("导出时跳过无法读取的文件：{0}（{1}）", file.Full, ex.Message));
-                        continue;
-                    }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            // 单个文件读不了就跳过，尽量把能导的都导出去（与旧版一致）
+                            Log.Warn(Loc.F("导出时跳过无法读取的文件：{0}（{1}）", file.Full, ex.Message));
+                            continue;
+                        }
 
-                    finished++;
-                    Report();
+                        finished++;
+                        Report();
+                    }
                 }
+
+                payloadLength = stream.Position - payloadStart;
+                stream.Flush();
+            }
+
+            // ZIP 写入过程中会回填本地文件头，顺序写入哈希不可靠；这里对最终 payload 回读计算一次 SHA-256
+            var payloadHash = InstancePackageFormat.ComputeHash(partial, payloadStart, payloadLength, token);
+            using (var stream = new FileStream(partial, FileMode.Open, FileAccess.Write, FileShare.None))
+            {
+                stream.Position = stream.Length;
+                InstancePackageFormat.WriteFooter(stream, payloadLength, payloadHash, headerHash);
+                stream.Flush();
             }
 
             File.Move(partial, target, overwrite: false);
@@ -259,7 +282,7 @@ public static class InstanceArchive
 
             return new InstanceResult(true,
                 Loc.F("实例「{0}」已导出到：\n{1}\n\n", instance.Name, target) +
-                Loc.F("源文件：{0} 个（{1}）\n压缩包：{2}", files.Count, BackupService.FormatSize(totalSize), sizeText) +
+                Loc.F("源文件：{0} 个（{1}）\n实例包：{2}", files.Count, BackupService.FormatSize(totalSize), sizeText) +
                 lockNote);
         }
         catch (OperationCanceledException)
@@ -275,63 +298,9 @@ public static class InstanceArchive
         }
     }
 
-    /// <summary>目标扩展名是不是 7z（导出只有 .zip 与 .7z 两种）。</summary>
-    private static bool IsSevenZip(string target)
-        => string.Equals(Path.GetExtension(target), ".7z", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// 用 7-Zip 写出 7z 包。归档需要保留 <c>game_files</c> 这层结构，而游戏目录可能有好几个 GB，
-    /// 不能为了打包先复制一份；因此在暂存目录里建一个指向真实游戏目录的目录联接，让 7-Zip 直接读原目录。
-    /// 返回 null 表示成功，否则返回可直接展示给用户的中文原因。
-    /// </summary>
-    private static string? WriteSevenZip(GameInstance instance, string archivePath, InstanceArchiveInfo info,
-        CompressionLevel level, IProgress<ProgressSample>? progress, CancellationToken token)
-    {
-        var staging = Path.Combine(Paths.Temp, $"export7z_{DateTime.Now:yyyyMMdd_HHmmss_fff}");
-        var content = Path.Combine(staging, "content");
-        var linkPath = Path.Combine(content, GameFilesDirectoryName);
-
-        try
-        {
-            Directory.CreateDirectory(content);
-
-            File.WriteAllText(Path.Combine(content, InfoFileName), JsonSerializer.Serialize(info, Options));
-
-            if (!Junction.TryCreate(linkPath, instance.GameDir, out var junctionError))
-            {
-                return Loc.F("无法为游戏目录建立目录联接（{0}）。\n", junctionError) +
-                       Loc.T("目录联接需要 NTFS 分区，请改用 .zip 导出。");
-            }
-
-            var (ok, error) = SevenZipTool.Create(content, archivePath, ToSevenZipLevel(level),
-                progress is null ? null : new PercentProgress(new ProgressSpan(progress, 0.03, 0.98)), token);
-
-            if (ok) return null;
-
-            TryDeleteFile(archivePath);
-
-            return Loc.F("导出失败：{0}", error);
-        }
-        finally
-        {
-            // 先摘除联接本身（rmdir 只摘链接，绝不会递归进游戏目录），再清暂存目录
-            Junction.Remove(linkPath);
-            TryDeleteDirectory(staging);
-        }
-    }
-
-    /// <summary>把 .NET 的压缩级别折算成 7-Zip 的 -mx 等级。</summary>
-    private static int ToSevenZipLevel(CompressionLevel level) => level switch
-    {
-        CompressionLevel.NoCompression => SevenZipTool.LevelStore,
-        CompressionLevel.Fastest => SevenZipTool.LevelFastest,
-        CompressionLevel.SmallestSize => SevenZipTool.LevelUltra,
-        _ => SevenZipTool.LevelNormal
-    };
-
     /// <summary>
     /// 导入实例（对应旧版 import_instance）：解压 → 校验 → 复制游戏文件到实例数据目录 → 建立实例。
-    /// 返回新建实例的 Id（失败时为 null）。只接受 <see cref="ArchiveFormats.Extensions"/> 里列出的格式。
+    /// 返回新建实例的 Id（失败时为 null）。支持新的 .HMOLp 专有实例包，并兼容旧版 .zip / .7z / .rar 实例包。
     /// </summary>
     public static (InstanceResult Result, string? InstanceId) Import(string archivePath,
         IProgress<ProgressSample>? progress = null, CancellationToken token = default)
@@ -339,9 +308,12 @@ public static class InstanceArchive
         if (string.IsNullOrWhiteSpace(archivePath) || !File.Exists(archivePath))
             return (new InstanceResult(false, Loc.T("文件不存在")), null);
 
-        if (!ArchiveFormats.IsSupported(archivePath))
+        var isHmolp = InstancePackageFormat.HasPackageExtension(archivePath)
+                      || InstancePackageFormat.IsPackageFile(archivePath);
+        if (!isHmolp && !ArchiveFormats.IsSupported(archivePath))
             return (new InstanceResult(false,
-                Loc.F("只支持 {0} 格式的实例包，当前文件是 {1}", ArchiveFormats.Display, Path.GetFileName(archivePath))), null);
+                Loc.F("只支持 {0} 或旧版 {1} 格式的实例包，当前文件是 {2}",
+                    InstancePackageFormat.Extension, ArchiveFormats.Display, Path.GetFileName(archivePath))), null);
 
         // id 先定下来：暂存目录要落在「实例目录所在分区」上。同盘才有机会直接改名搬过去，
         // 否则 GB 级内容得先写到系统盘再复制过来，既慢又容易把系统盘写满。
@@ -354,8 +326,23 @@ public static class InstanceArchive
         {
             Directory.CreateDirectory(tempDirectory);
 
-            if (!ArchiveExtractor.TryExtract(archivePath, tempDirectory, out var error,
-                    progress is null ? null : new ProgressSpan(progress, 0.05, 0.3), token))
+            if (isHmolp)
+            {
+                using var package = InstancePackageFormat.Open(archivePath, out var containerError);
+                if (package is null)
+                    return (new InstanceResult(false, Loc.F("实例包格式无效：{0}", containerError ?? Loc.T("无法读取"))), null);
+
+                if (!InstancePackageFormat.VerifyPayload(package, token))
+                    return (new InstanceResult(false, Loc.T("实例包校验失败：文件可能已损坏")), null);
+
+                if (!ArchiveExtractor.TryExtractZipStream(package.Payload, tempDirectory, Path.GetFileName(archivePath),
+                        out var zipError, progress is null ? null : new ProgressSpan(progress, 0.05, 0.3), token))
+                {
+                    return (new InstanceResult(false, Loc.F("导入失败：{0}", zipError)), null);
+                }
+            }
+            else if (!ArchiveExtractor.TryExtract(archivePath, tempDirectory, out var error,
+                         progress is null ? null : new ProgressSpan(progress, 0.05, 0.3), token))
             {
                 return (new InstanceResult(false, Loc.F("导入失败：{0}", error)), null);
             }

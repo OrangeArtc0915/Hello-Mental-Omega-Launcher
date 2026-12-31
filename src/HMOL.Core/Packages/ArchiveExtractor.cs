@@ -497,7 +497,46 @@ public static class ArchiveExtractor
     private static bool ExtractZip(string archivePath, string destinationRoot, string archiveName,
         IProgress<ProgressSample>? progress, CancellationToken token)
     {
-        using var archive = ZipFile.OpenRead(archivePath);
+        using var stream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            BufferSize, FileOptions.SequentialScan);
+        return ExtractZipStream(stream, destinationRoot, archiveName, progress, token);
+    }
+
+    /// <summary>从任意可寻址流解压 zip（.HMOLp 实例包的内嵌 ZIP 负载走这里，不落地临时 zip）。</summary>
+    public static bool TryExtractZipStream(Stream zipStream, string destinationDirectory, string archiveName,
+        out string? error, IProgress<ProgressSample>? progress = null, CancellationToken token = default)
+    {
+        error = null;
+
+        try
+        {
+            if (zipStream is null)
+            {
+                error = Loc.T("实例包内容为空");
+                return false;
+            }
+
+            var destinationRoot = Path.GetFullPath(destinationDirectory);
+            Directory.CreateDirectory(destinationRoot);
+            return ExtractZipStream(zipStream, destinationRoot, archiveName, progress, token);
+        }
+        catch (OperationCanceledException)
+        {
+            error = Loc.T("操作已取消");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(Loc.F("解压实例包失败：{0}", archiveName), ex);
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private static bool ExtractZipStream(Stream zipStream, string destinationRoot, string archiveName,
+        IProgress<ProgressSample>? progress, CancellationToken token)
+    {
+        using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true);
 
         // 目录条目（Name 为空）不需要单独创建：解压文件时会按需建目录
         var files = archive.Entries.Where(entry => !string.IsNullOrEmpty(entry.Name)).ToList();

@@ -741,18 +741,9 @@ public partial class PageInstances : LauncherPage
 
     // ————— 实例：导入 / 导出 —————
 
-    /// <summary>
-    /// 按保存对话框里选的格式补齐后缀（已关掉 SaveFileDialog 自动补后缀）：
-    /// 用户手输了可导出后缀就照用，没写后缀才按所选格式补上，写了不认识的后缀则原样交给 Core 报错。
-    /// </summary>
-    private static string EnsureExportExtension(string fileName, int filterIndex)
-    {
-        if (ArchiveFormats.IsExportable(fileName)) return fileName;
-
-        if (!string.IsNullOrEmpty(Path.GetExtension(fileName))) return fileName;
-
-        return fileName + (filterIndex == 3 ? ".7z" : ".zip");
-    }
+    /// <summary>导出实例统一使用 .HMOLp 专有格式扩展名。</summary>
+    private static string EnsureExportExtension(string fileName)
+        => Path.ChangeExtension(fileName, InstancePackageFormat.Extension);
 
     private async void OnExportClick(object sender, RoutedEventArgs e)
     {
@@ -762,18 +753,16 @@ public partial class PageInstances : LauncherPage
         var dialog = new SaveFileDialog
         {
             Title = Loc.T("导出实例"),
-            FileName = $"{PathGuard.SanitizeFileName(instance.Name)}.zip",
-            DefaultExt = ".zip",
-            // 后缀由下面的 EnsureExportExtension 按所选格式决定；开着自动补后缀会把 7z 补成 .zip
+            FileName = $"{PathGuard.SanitizeFileName(instance.Name)}{InstancePackageFormat.Extension}",
+            DefaultExt = InstancePackageFormat.Extension,
             AddExtension = false,
-            Filter = Loc.F("HMOL 实例包 ({0})|{1}|", ArchiveFormats.ExportPickPattern, ArchiveFormats.ExportPickPattern) +
-                     Loc.T("ZIP 压缩包 (*.zip)|*.zip|7z 压缩包 (*.7z)|*.7z")
+            Filter = Loc.F("HMOL 实例包 (*{0})|*{0}", InstancePackageFormat.Extension)
         };
 
         var confirmed = owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
         if (confirmed != true) return;
 
-        var target = EnsureExportExtension(dialog.FileName, dialog.FilterIndex);
+        var target = EnsureExportExtension(dialog.FileName);
 
         // Core 不会覆盖已存在的文件，这里先让用户明确选择再删，避免导出到一半才报错
         if (File.Exists(target))
@@ -895,10 +884,11 @@ public partial class PageInstances : LauncherPage
             return;
         }
 
+        var importPattern = "*" + InstancePackageFormat.Extension + ";" + ArchiveFormats.PickPattern;
         var dialog = new OpenFileDialog
         {
             Title = Loc.T("导入实例"),
-            Filter = Loc.F("HMOL 实例包 ({0})|{1}|所有文件 (*.*)|*.*", ArchiveFormats.PickPattern, ArchiveFormats.PickPattern),
+            Filter = Loc.F("HMOL 实例包 ({0})|{1}|所有文件 (*.*)|*.*", importPattern, importPattern),
             CheckFileExists = true,
             Multiselect = false
         };
