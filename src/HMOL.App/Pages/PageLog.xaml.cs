@@ -10,6 +10,7 @@ using HMOL.App.Windows;
 using HMOL.Core.App;
 using HMOL.Core.Diagnostics;
 using HMOL.Core.IO;
+using HMOL.Core.Launch;
 using HMOL.Core.Logging;
 using HMOL.Core.Localization;
 
@@ -65,7 +66,7 @@ public partial class PageLog : LauncherPage
     {
         InitializeComponent();
 
-        _tabs = [BtnAppLog, BtnGameLog, BtnDiskLog];
+        _tabs = [BtnAppLog, BtnGameLog, BtnDiskLog, BtnAntiCheatLog];
 
         // 入场计划：页头 → 页签与操作栏 → 日志正文（自上而下，组内 40ms 一档，总时长 < 500ms）
         _anim.Group(0, HeaderLog);
@@ -167,8 +168,8 @@ public partial class PageLog : LauncherPage
 
     private void AppendLive(ActivityLine line)
     {
-        // 磁盘日志是静态快照，不跟着内存日志滚动
-        if (_tab == 2 || line.Source != CurrentSource) return;
+        // 磁盘日志与反作弊记录是静态视图，不跟着内存日志滚动
+        if (_tab == 2 || _tab == 3 || line.Source != CurrentSource) return;
 
         if (_rows.Count >= ActivityLog.Capacity) _rows.RemoveAt(0);
         _rows.Add(ToRow(line));
@@ -204,6 +205,10 @@ public partial class PageLog : LauncherPage
         if (_tab == 2)
         {
             LoadDiskRows();
+        }
+        else if (_tab == 3)
+        {
+            LoadAntiCheatRows();
         }
         else
         {
@@ -334,6 +339,7 @@ public partial class PageLog : LauncherPage
                 : Loc.T("没有符合当前级别筛选的日志行。"))
             : _tab switch
             {
+                3 => Loc.T("还没有反作弊记录。"),
                 2 => Loc.T("日志目录里还没有文件。"),
                 1 => Loc.T("还没有游戏日志。"),
                 _ => Loc.T("还没有日志。")
@@ -346,6 +352,7 @@ public partial class PageLog : LauncherPage
 
         var scope = _tab switch
         {
+            3 => Loc.T("反作弊记录"),
             2 => _diskFile is null ? Loc.T("磁盘日志") : Loc.F("磁盘日志 · {0}", Path.GetFileName(_diskFile)),
             1 => Loc.T("游戏日志"),
             _ => Loc.T("应用日志")
@@ -443,6 +450,30 @@ public partial class PageLog : LauncherPage
         catch (Exception ex)
         {
             Log.Warn(Loc.F("读取日志文件失败 {0}：{1}", _diskFile, ex.Message));
+        }
+    }
+
+    /// <summary>反作弊记录：汇总启动器预检与联机补丁按玩家写入的历史文件。</summary>
+    private void LoadAntiCheatRows()
+    {
+        _rows.Clear();
+
+        foreach (var record in AntiCheatHistory.ReadAll())
+        {
+            var player = string.IsNullOrWhiteSpace(record.Player) ? Loc.T("未知玩家") : record.Player;
+            var flags = record.Flags.Count == 0
+                ? Loc.T("未知风险")
+                : string.Join("、", record.Flags.Select(AntiCheatHistory.DescribeFlag).Where(text => text.Length > 0));
+            var action = AntiCheatHistory.DescribeAction(record.Action);
+            var stage = AntiCheatHistory.DescribeStage(record.Stage);
+            var text = Loc.F("玩家 {0}：{1}（{2}，{3}）", player, flags, action, stage);
+
+            _rows.Add(new ViewRow(
+                record.Time,
+                Loc.T("反作弊"),
+                record.Grade >= 2 ? "ERROR" : "WARN",
+                text,
+                record.Grade >= 2 ? "Status.Danger" : "Status.Warn"));
         }
     }
 

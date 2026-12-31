@@ -73,6 +73,7 @@ public static class HmolSessionStamp
             // 联机补丁看到后会在本次会话强制启用校验（即使补丁自身开关是关闭的）。
             var acLocked = instance.IsAntiCheatLocked;
             var acEnabled = acLocked || SettingsStore.Current.MultiplayerAntiCheat;
+            var playerName = ResolvePlayerName();
             var acGrade = 0;
             var acFlags = string.Empty;
             if (acEnabled)
@@ -85,6 +86,17 @@ public static class HmolSessionStamp
                     Log.Warn(Loc.F("联机反作弊预检：级别 {0}，标志 {1}（详情：{2}）",
                         acGrade, acFlags.Length == 0 ? "无" : acFlags,
                         scan.Details.Count == 0 ? "无" : string.Join("；", scan.Details)));
+                    AntiCheatHistory.Append(instance.EffectiveGameDir, new AntiCheatHistory.AntiCheatRecord
+                    {
+                        Time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                        Player = playerName,
+                        Grade = acGrade,
+                        Flags = scan.Flags.ToList(),
+                        Action = acGrade >= 2 ? "blocked" : "warn",
+                        Stage = "precheck",
+                        Source = "launcher",
+                        Host = playerName
+                    });
                 }
                 else
                 {
@@ -106,6 +118,7 @@ public static class HmolSessionStamp
             lines.Add("AC-VERSION=" + AntiCheatVersion);
             lines.Add("INSTANCE-ID=" + Sanitize(instance.Id));
             lines.Add("GAME-KIND=" + instance.Kind);
+            lines.Add("AC-PLAYER=" + playerName);
             lines.Add("EXE-REL=" + exeRel);
             lines.Add("MANIFEST=" + manifest);
             lines.Add("AC-NONCE=" + nonce);
@@ -275,6 +288,25 @@ public static class HmolSessionStamp
             Log.Warn(Loc.F("计算会话文件清单摘要失败：{0}", ex.Message));
             return string.Empty;
         }
+    }
+
+    /// <summary>本机玩家名：优先用联机昵称，没填时退回系统用户名；用于反作弊记录与补丁归属。</summary>
+    private static string ResolvePlayerName()
+    {
+        var nickname = Sanitize(SettingsStore.Current.Nickname);
+        if (nickname.Length > 0) return nickname;
+
+        try
+        {
+            var user = Sanitize(Environment.UserName);
+            if (user.Length > 0) return user;
+        }
+        catch
+        {
+            // 取不到用户名时继续用兜底文案
+        }
+
+        return Sanitize(Loc.T("本机玩家"));
     }
 
     private static string NewNonceHex()

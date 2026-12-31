@@ -39,6 +39,11 @@
                              Content="{loc:T '磁盘日志'}"
                              Tag="2"
                              Click="OnTabClick" />
+            <c:OutlineButton x:Name="BtnAntiCheatLog"
+                             Margin="8,0,0,0"
+                             Content="{loc:T '反作弊记录'}"
+                             Tag="3"
+                             Click="OnTabClick" />
         </StackPanel>
 
         <!-- 操作栏 -->
