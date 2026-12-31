@@ -48,7 +48,7 @@ namespace MoLanRelay
         // 每次改动都改这个号：日志开头的 "MoLanRelay vX" 就是它。
         // 三台机器版本不一致会导致"有的能收不能发"这类诡异现象，先看这个号。
         // 语义化版本 vX.Y.Z，主菜单右下角显示的也是它。
-        public const string Version = "0.19.0";
+        public const string Version = "0.19.1";
         const int MaxPeers = 8;
 
         class Peer
@@ -1664,9 +1664,6 @@ namespace MoLanRelay
             // 反作弊：记录当前大厅对象，供后台线程/后续心跳使用
             try { AcTick(lobby); } catch { }
 
-            // 底部「快捷语」按钮与面板
-            try { QuickPanelTick(lobby); } catch { }
-
             // ban 阵营：按钮、投票面板、禁用限制与等待开局提示
             try { BanTick(lobby); } catch (Exception ex) { Log("ban tick error: " + ex.Message); }
 
@@ -2081,7 +2078,6 @@ namespace MoLanRelay
         // 需要的话在 Resources\MoLanPatch.ini 里写 SyncPreview=1。
         static bool syncPreviewEnabled;
         // v0.12.2 新增，默认全开；都能在设置里单独关掉
-        static bool quickPanelEnabled = true;        // 大厅底部「快捷语」按钮与面板
         static bool extCheckEnabled = true;          // 引擎拓展检测（房间广播 + 状态条标记）
         static bool chatLogEnabled = true;           // 聊天记录留档到 对局记录\聊天_日期.txt
         // v0.12.3：娱乐 / 美化，同样都能在设置里关
@@ -2132,7 +2128,6 @@ namespace MoLanRelay
                     else if (string.Equals(key, "StatusVersion", StringComparison.OrdinalIgnoreCase)) showVersionEnabled = on;
                     else if (string.Equals(key, "TopBarRtt", StringComparison.OrdinalIgnoreCase)) topBarRttEnabled = on;
                     else if (string.Equals(key, "SyncPreview", StringComparison.OrdinalIgnoreCase)) syncPreviewEnabled = on;
-                    else if (string.Equals(key, "QuickPanel", StringComparison.OrdinalIgnoreCase)) quickPanelEnabled = on;
                     else if (string.Equals(key, "ExtCheck", StringComparison.OrdinalIgnoreCase)) extCheckEnabled = on;
                     else if (string.Equals(key, "ChatLog", StringComparison.OrdinalIgnoreCase)) chatLogEnabled = on;
                     else if (string.Equals(key, "MiniGames", StringComparison.OrdinalIgnoreCase)) miniGamesEnabled = on;
@@ -2176,7 +2171,6 @@ namespace MoLanRelay
                 known["StatusVersion"] = showVersionEnabled ? "1" : "0";
                 known["TopBarRtt"] = topBarRttEnabled ? "1" : "0";
                 known["SyncPreview"] = syncPreviewEnabled ? "1" : "0";
-                known["QuickPanel"] = quickPanelEnabled ? "1" : "0";
                 known["ExtCheck"] = extCheckEnabled ? "1" : "0";
                 known["ChatLog"] = chatLogEnabled ? "1" : "0";
                 known["MiniGames"] = miniGamesEnabled ? "1" : "0";
@@ -2268,7 +2262,6 @@ namespace MoLanRelay
                     case "chkMoTopBarRtt":   topBarRttEnabled = on; break;
                     case "chkMoAutoReady":   autoReadyEnabled = on; break;
                     case "chkMoDupName":     dupNameWarnEnabled = on; break;
-                    case "chkMoQuickPanel":  quickPanelEnabled = on; break;
                     case "chkMoExtCheck":    extCheckEnabled = on; break;
                     case "chkMoChatLog":     chatLogEnabled = on; break;
                     case "chkMoMiniGames":   miniGamesEnabled = on; break;
@@ -2525,10 +2518,6 @@ namespace MoLanRelay
                 "OnOptionToggled");
             y2 += 26;
             AddCheckBox(checkType, wm, addChild, page,
-                "chkMoQuickPanel", "显示「快捷语」按钮", x2, y2, quickPanelEnabled,
-                "OnOptionToggled");
-            y2 += 26;
-            AddCheckBox(checkType, wm, addChild, page,
                 "chkMoExtCheck", "引擎拓展检测与纯净提示", x2, y2, extCheckEnabled,
                 "OnOptionToggled");
             y2 += 26;
@@ -2557,7 +2546,7 @@ namespace MoLanRelay
                 pw - bw - 16, 10, bw, bh, "OpenMatchFolderClick");
 
 
-            Log("options: 联机补丁页已就绪（19 个开关 + 打开日志/导出诊断/对局记录）");
+            Log("options: 联机补丁页已就绪（18 个开关 + 打开日志/导出诊断/对局记录）");
         }
 
         static void AddOptionButton(object parent, object wm, object refBtn, string name, string text,
@@ -7815,246 +7804,6 @@ namespace MoLanRelay
             Log("extcheck: 根目录=" + root + " 命中=" + full.Count);
         }
 
-        // ------------------------------------------------------------------
-        // 快捷语面板
-        //
-        // 底部按钮行 x=380 起是空的（锁定房间/自动准备右边，地图预览底边到 y=670，
-        // 变道/退出在 x=862 以后），按钮放这里不会压住任何原版控件。
-        // 面板本身照抄地图选择框的做法：XNAPanel + XNAMultiColumnListBox，
-        // 背景贴图借聊天框的（自建 DarkeningPanel 在这个客户端里画不出来）。
-        // ------------------------------------------------------------------
-
-        static object quickButton, quickButtonLobby;
-        static DateTime lastQuickBtnCheck = DateTime.MinValue;
-        static object quickPanel, quickList, quickGuiLobby;
-        static readonly List<string> quickListTexts = new List<string>();
-
-        static void QuickPanelTick(object lobby)
-        {
-            if (lobby == null) return;
-            try
-            {
-                // 换了大厅实例：旧控件跟着旧窗口一起没了，引用清空重建
-                if (!ReferenceEquals(quickButtonLobby, lobby))
-                {
-                    quickButton = null;
-                    quickButtonLobby = lobby;
-                    quickPanel = null;
-                    quickList = null;
-                    quickGuiLobby = lobby;
-                    quickListTexts.Clear();
-                }
-
-                if (!quickPanelEnabled)
-                {
-                    if (quickButton != null) SetMember(quickButton, "Visible", false);
-                    if (quickPanel != null) SetMember(quickPanel, "Visible", false);
-                    return;
-                }
-
-                if (quickButton != null)
-                {
-                    SetMember(quickButton, "Visible", true);
-                    return;
-                }
-
-                if ((DateTime.Now - lastQuickBtnCheck).TotalMilliseconds < 500) return;
-                lastQuickBtnCheck = DateTime.Now;
-                EnsureQuickButton(lobby);
-            }
-            catch (Exception ex) { Log("quick: tick 失败: " + ex.Message); }
-        }
-
-        static void EnsureQuickButton(object lobby)
-        {
-            object wm = GetMember(lobby, "WindowManager");
-            Type btnType = FindType("ClientGUI.XNAClientButton");
-            if (wm == null || btnType == null) return;
-
-            try
-            {
-                object btn = Activator.CreateInstance(btnType, new object[] { wm });
-                SetMember(btn, "Name", "btnMoQuickText");
-                SetMember(btn, "Text", "快捷语");
-                CopyButtonLook(GetMember(lobby, "btnLockGame") ?? GetMember(lobby, "btnLaunchGame"), btn);
-                SetMember(btn, "X", 457);   // 让开「锁定房间」右侧新增的 ban阵营按钮
-                SetMember(btn, "Y", 678);
-                SetMember(btn, "Width", 80);
-                SetMember(btn, "Height", 23);
-                AddChildTo(lobby, btn);
-
-                MethodInfo addClick = btnType.GetMethod("add_LeftClick",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                MethodInfo handler = typeof(Relay).GetMethod("QuickButtonClick",
-                    BindingFlags.Static | BindingFlags.NonPublic);
-                if (addClick != null && handler != null)
-                    addClick.Invoke(btn, new object[] { Delegate.CreateDelegate(typeof(EventHandler), handler) });
-
-                quickButton = btn;
-                Log("quick: 已创建「快捷语」按钮 (380,678)");
-            }
-            catch (Exception ex) { Log("quick: 创建按钮失败: " + ex.Message); }
-        }
-
-        static void QuickButtonClick(object sender, EventArgs e)
-        {
-            try
-            {
-                object lobby = quickButtonLobby;
-                if (lobby == null) return;
-                if (quickPanel == null || !ReferenceEquals(quickGuiLobby, lobby))
-                {
-                    quickPanel = null;
-                    quickList = null;
-                    quickGuiLobby = lobby;
-                    BuildQuickTextGui(lobby);
-                }
-                if (quickPanel == null) { Log("quick: 面板没建出来"); return; }
-
-                RefreshQuickTextGui();
-                SetMember(quickPanel, "Visible", true);
-            }
-            catch (Exception ex) { Log("quick: 打开面板失败: " + ex.Message); }
-        }
-
-        static void CloseQuickTextGui()
-        {
-            try { if (quickPanel != null) SetMember(quickPanel, "Visible", false); } catch { }
-        }
-
-        static void BuildQuickTextGui(object lobby)
-        {
-            try
-            {
-                object wm = GetMember(lobby, "WindowManager");
-                Type panelType = FindType("Rampastring.XNAUI.XNAControls.XNAPanel");
-                Type listType = FindType("Rampastring.XNAUI.XNAControls.XNAMultiColumnListBox");
-                Type lblType = FindType("Rampastring.XNAUI.XNAControls.XNALabel")
-                            ?? FindType("ClientGUI.XNALabel");
-                Type btnType = FindType("ClientGUI.XNAClientButton");
-                if (wm == null || panelType == null || listType == null || btnType == null)
-                {
-                    Log("quick: 面板缺少控件类型");
-                    return;
-                }
-
-                int W = 560, H = 320;
-                int lw = GetInt(lobby, "Width", 1024), lh = GetInt(lobby, "Height", 720);
-                int X = (lw - W) / 2, Y = (lh - H) / 2;
-                if (X < 0) X = 0;
-                if (Y < 0) Y = 0;
-
-                object panel = Activator.CreateInstance(panelType, new object[] { wm });
-                SetMember(panel, "Name", "panMoQuickText");
-                SetMember(panel, "X", X);
-                SetMember(panel, "Y", Y);
-                SetMember(panel, "Width", W);
-                SetMember(panel, "Height", H);
-
-                object chat = GetMember(lobby, "lbChatMessages");
-                if (chat != null)
-                {
-                    object bg = GetMember(chat, "BackgroundTexture");
-                    if (bg != null) SetMember(panel, "BackgroundTexture", bg);
-                    object dm = GetMember(chat, "DrawMode");
-                    if (dm != null) SetMember(panel, "DrawMode", dm);
-                }
-                AddChildTo(lobby, panel);
-
-                if (lblType != null)
-                {
-                    object title = Activator.CreateInstance(lblType, new object[] { wm });
-                    SetMember(title, "Text", "快捷语");
-                    SetMember(title, "X", 14);
-                    SetMember(title, "Y", 10);
-                    AddChildTo(panel, title);
-
-                    object hint = Activator.CreateInstance(lblType, new object[] { wm });
-                    SetMember(hint, "Text", "选中一条后点「发送」；来源见下方（MOExperience.ini 存在时会自动合并）");
-                    SetMember(hint, "X", 14);
-                    SetMember(hint, "Y", 34);
-                    AddChildTo(panel, hint);
-                }
-
-                object list = Activator.CreateInstance(listType, new object[] { wm });
-                SetMember(list, "Name", "lbMoQuickText");
-                SetMember(list, "X", 14);
-                SetMember(list, "Y", 58);
-                SetMember(list, "Width", W - 28);
-                SetMember(list, "Height", H - 58 - 42);
-                AddChildTo(panel, list);
-
-                MethodInfo addCol = listType.GetMethod("AddColumn", new Type[] { typeof(string), typeof(int) });
-                if (addCol != null)
-                {
-                    addCol.Invoke(list, new object[] { "序号", 50 });
-                    addCol.Invoke(list, new object[] { "内容", W - 28 - 50 - 12 });
-                }
-                quickList = list;
-
-                object refBtn = GetMember(lobby, "btnLockGame") ?? GetMember(lobby, "btnLaunchGame");
-                int by = H - 34;
-                AddOptionButton(panel, wm, refBtn, "btnMoQuickSend", "发送", 14, by, 90, 23, "QuickGuiSend");
-                AddOptionButton(panel, wm, refBtn, "btnMoQuickClose", "关闭", 110, by, 90, 23, "QuickGuiClose");
-
-                SetMember(panel, "Visible", false);
-                quickPanel = panel;
-                Log("quick: 面板已建好");
-            }
-            catch (Exception ex)
-            {
-                Log("quick: 建面板失败: " + ex.Message);
-                quickPanel = null;
-            }
-        }
-
-        static void RefreshQuickTextGui()
-        {
-            try
-            {
-                if (quickList == null) return;
-
-                MethodInfo clear = FindMethod(quickList.GetType(), "ClearItems", 0);
-                if (clear != null) clear.Invoke(quickList, null);
-                quickListTexts.Clear();
-
-                MethodInfo addItem = quickList.GetType().GetMethod("AddItem",
-                    new Type[] { typeof(string[]), typeof(bool) });
-                if (addItem == null) { Log("quick: 列表找不到 AddItem"); return; }
-
-                string[] texts = QuickTexts();
-                for (int i = 0; i < texts.Length; i++)
-                {
-                    addItem.Invoke(quickList, new object[] { new string[] { (i + 1).ToString(), texts[i] }, true });
-                    quickListTexts.Add(texts[i]);
-                }
-            }
-            catch (Exception ex) { Log("quick: 刷新列表失败: " + ex.Message); }
-        }
-
-        static void QuickGuiSend(object sender, EventArgs e)
-        {
-            try
-            {
-                object lobby = quickButtonLobby;
-                if (lobby == null) return;
-
-                int idx = GetInt(quickList, "SelectedIndex", -1);
-                if (idx < 0 || idx >= quickListTexts.Count)
-                {
-                    Notice(lobby, "先在列表里选一条快捷语", false);
-                    return;
-                }
-
-                string text = quickListTexts[idx];
-                CloseQuickTextGui();
-                BroadcastChat(lobby, text);
-            }
-            catch (Exception ex) { Log("quick: 发送失败: " + ex.Message); }
-        }
-
-        static void QuickGuiClose(object sender, EventArgs e) { CloseQuickTextGui(); }
-
         // ==================================================================
         // ban 阵营（房主发起，真人玩家轮流投票，票数最高前 N 个禁用）
         //
@@ -12016,9 +11765,8 @@ namespace MoLanRelay
                 {
                     Notice(lobby, "命令：/diag 诊断包　/ac 查看本机反作弊状态　/sync 同步当前地图　/maps 列地图库　/push 1,3,5 批量推送", true);
                     Notice(lobby, "　　　/w 玩家 内容 私聊　/r 内容 回复私聊　/me 动作 表情动作　/room 复制房间信息", true);
-                    Notice(lobby, "　　　/q 预设快捷语（/q 序号 发送）　/motd 房间公告（房主）", true);
+                    Notice(lobby, "　　　/motd 房间公告（房主）", true);
                     Notice(lobby, "小游戏：/dice [面数] 骰子　/coin 硬币　/rps 石头|剪刀|布　/8ball 问题", true);
-                    Notice(lobby, "快捷语：/gg /gl /hf /afk /brb /wait /1 /2 /3", true);
                     return true;
                 }
 
@@ -12067,167 +11815,15 @@ namespace MoLanRelay
                 // ---------------- 房间公告 ----------------
                 if (low == "/motd" || low.StartsWith("/motd ")) { MotdCommand(lobby, cmd); return true; }
 
-                // ---------------- 预设快捷语 ----------------
-                if (low == "/q") { ListQuickTexts(lobby); return true; }
-                if (low.StartsWith("/q "))
-                {
-                    SendQuickText(lobby, cmd.Substring(3).Trim());
-                    return true;
-                }
-
-                // ---------------- 快捷语 ----------------
-                for (int i = 0; i < QuickPhrases.Length; i += 2)
-                {
-                    if (low == QuickPhrases[i]) { BroadcastChat(lobby, QuickPhrases[i + 1]); return true; }
-                }
             }
             catch (Exception ex) { Log("chatcmd: " + ex.Message); }
 
             return false;
         }
 
-        // ---------------- 聊天增强：私聊 / 表情动作 / 快捷语 / 房间信息 ----------------
+        // ---------------- 聊天增强：私聊 / 表情动作 / 房间信息 ----------------
 
         static string lastPmFrom = "";   // 最后一个私聊我的人，/r 用它
-
-        static readonly string[] QuickPhrases =
-        {
-            "/gg",   "GG（打得好）",
-            "/gl",   "GL HF（好运）",
-            "/hf",   "HF（玩得开心）",
-            "/afk",  "AFK（我离开一下）",
-            "/brb",  "马上回来",
-            "/wait", "等我一下",
-            "/1",    "上",
-            "/2",    "撤",
-            "/3",    "这里需要支援",
-        };
-
-        // ---------------- 预设快捷语（与 MOExperience 的 QuickText 互通） ----------------
-        //
-        // MOExperience 把预设文本存在 MOExperience.ini 的 [MsgText] QuickText 里，用 \n 分隔。
-        // 我们在客户端大厅做同一件事：内置几条 MO 常用语，如果游戏目录里有那个 ini，
-        // 就把它的预设合并进来 —— 装了拓展的玩家不用记两套快捷语。
-        // （只读配置文本，不含对方任何代码。）
-
-        static string[] quickTextCache;
-        static DateTime quickTextCacheAt = DateTime.MinValue;
-        static string quickTextSource = "内置";
-
-        static string[] QuickTexts()
-        {
-            if (quickTextCache != null && (DateTime.Now - quickTextCacheAt).TotalSeconds < 60) return quickTextCache;
-
-            List<string> list = new List<string>
-            {
-                "我是萌新，大佬带我",
-                "禁空，不禁英雄/大碟子/机场/运输机",
-                "GG（打得好）",
-                "等我一下",
-                "这里需要支援",
-            };
-
-            string src = "内置";
-            try
-            {
-                string root = SafeGetGamePath();
-                string ini = root.Length == 0 ? "" : Path.Combine(root, "MOExperience.ini");
-                if (ini.Length > 0 && File.Exists(ini))
-                {
-                    string val = IniSectionValue(ReadTextSmart(ini), "MsgText", "QuickText");
-                    if (val.Length > 0)
-                    {
-                        src = "内置 + MOExperience.ini";
-                        foreach (string piece in val.Replace("\\n", "\n").Split('\n'))
-                        {
-                            string one = piece.Trim();
-                            if (one.Length == 0 || list.Contains(one)) continue;
-                            list.Add(one);
-                        }
-                    }
-                }
-            }
-            catch (Exception ex) { Log("quicktext: 读取 MOExperience.ini 失败: " + ex.Message); }
-
-            quickTextSource = src;
-            quickTextCache = list.ToArray();
-            quickTextCacheAt = DateTime.Now;
-            return quickTextCache;
-        }
-
-        static void ListQuickTexts(object lobby)
-        {
-            try
-            {
-                string[] texts = QuickTexts();
-                Notice(lobby, "预设快捷语（/q 序号 发送，来源：" + quickTextSource + "）", true);
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < texts.Length; i++)
-                {
-                    string item = (i + 1) + "." + texts[i];
-                    if (sb.Length > 0 && sb.Length + item.Length > 80)
-                    {
-                        Notice(lobby, sb.ToString(), true);
-                        sb.Length = 0;
-                    }
-                    sb.Append(item).Append("  ");
-                }
-                if (sb.Length > 0) Notice(lobby, sb.ToString(), true);
-            }
-            catch (Exception ex) { Log("quicktext: 列表失败: " + ex.Message); }
-        }
-
-        static void SendQuickText(object lobby, string arg)
-        {
-            int n;
-            if (!int.TryParse(arg, out n))
-            {
-                Notice(lobby, "用法：/q 查看列表，/q 序号 发送", false);
-                return;
-            }
-            string[] texts = QuickTexts();
-            if (n < 1 || n > texts.Length)
-            {
-                Notice(lobby, "没有第 " + n + " 条（共 " + texts.Length + " 条），/q 查看列表", false);
-                return;
-            }
-            BroadcastChat(lobby, texts[n - 1]);
-        }
-
-        /// <summary>按字节读文本：有 BOM 认 BOM，没有就按严格 UTF-8 试，失败再按系统 ANSI（中文 GBK）。</summary>
-        static string ReadTextSmart(string path)
-        {
-            byte[] b = File.ReadAllBytes(path);
-            if (b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF)
-                return Encoding.UTF8.GetString(b, 3, b.Length - 3);
-            try { return new UTF8Encoding(false, true).GetString(b); }
-            catch { return Encoding.Default.GetString(b); }
-        }
-
-        /// <summary>取指定节下某个键的值（跳过行尾 ';' 注释）。</summary>
-        static string IniSectionValue(string text, string section, string key)
-        {
-            bool inSection = false;
-            foreach (string raw in text.Split('\n'))
-            {
-                string line = raw.Trim();
-                if (line.Length == 0 || line[0] == ';') continue;
-                if (line[0] == '[')
-                {
-                    inSection = string.Equals(line.Trim('[', ']').Trim(), section, StringComparison.OrdinalIgnoreCase);
-                    continue;
-                }
-                if (!inSection) continue;
-                int eq = line.IndexOf('=');
-                if (eq <= 0) continue;
-                if (!string.Equals(line.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) continue;
-                string v = line.Substring(eq + 1);
-                int semi = v.IndexOf(';');
-                if (semi >= 0) v = v.Substring(0, semi);
-                return v.Trim();
-            }
-            return "";
-        }
 
         static void OnPrivateMessage(object lobby, string from, string body)
         {
