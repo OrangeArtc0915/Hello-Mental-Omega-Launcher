@@ -28,6 +28,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq.Expressions;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -47,7 +48,7 @@ namespace MoLanRelay
         // 每次改动都改这个号：日志开头的 "MoLanRelay vX" 就是它。
         // 三台机器版本不一致会导致"有的能收不能发"这类诡异现象，先看这个号。
         // 语义化版本 vX.Y.Z，主菜单右下角显示的也是它。
-        public const string Version = "0.17.1";
+        public const string Version = "0.18.0";
         const int MaxPeers = 8;
 
         class Peer
@@ -131,6 +132,7 @@ namespace MoLanRelay
                     + " 玩家数=" + CountPeers(playersList) + " 本机端口表=[" + PeerMap() + "]");
 
                 SnapshotMatch(key);
+                try { AcOnGameStart(key); } catch (Exception ex) { Log("anticheat: 启动监控失败: " + ex.Message); }
             }
             catch (Exception ex)
             {
@@ -1658,6 +1660,9 @@ namespace MoLanRelay
             // 引擎拓展检测（房间广播 + 状态条标记）
             try { ExtensionCheckTick(lobby); } catch { }
 
+            // 反作弊：记录当前大厅对象，供后台线程/后续心跳使用
+            try { AcTick(lobby); } catch { }
+
             // 底部「快捷语」按钮与面板
             try { QuickPanelTick(lobby); } catch { }
 
@@ -2062,6 +2067,7 @@ namespace MoLanRelay
         static bool offlineNoticeEnabled = true;     // 聊天区提示「XXX 掉线了」
         static bool announceVersionEnabled = true;   // 进房间自动报一次版本
         static bool preflightCheckEnabled = true;    // 开赛前 3 秒核对版本/已装包
+        static bool antiCheatEnabled = false;        // 反作弊校验（P1 清单/地图握手 + P2 运行环境扫描）；默认关闭，需在设置里手动开启
         static bool showFpsEnabled = true;           // 状态条：FPS
         static bool showPingEnabled = true;          // 状态条：Ping
         static bool showVersionEnabled = true;       // 状态条：Patch / HMOL
@@ -2116,6 +2122,7 @@ namespace MoLanRelay
                     else if (string.Equals(key, "OfflineNotice", StringComparison.OrdinalIgnoreCase)) offlineNoticeEnabled = on;
                     else if (string.Equals(key, "AnnounceVersion", StringComparison.OrdinalIgnoreCase)) announceVersionEnabled = on;
                     else if (string.Equals(key, "PreflightCheck", StringComparison.OrdinalIgnoreCase)) preflightCheckEnabled = on;
+                    else if (string.Equals(key, "AntiCheat", StringComparison.OrdinalIgnoreCase)) antiCheatEnabled = on;
                     else if (string.Equals(key, "StatusFps", StringComparison.OrdinalIgnoreCase)) showFpsEnabled = on;
                     else if (string.Equals(key, "StatusPing", StringComparison.OrdinalIgnoreCase)) showPingEnabled = on;
                     else if (string.Equals(key, "StatusVersion", StringComparison.OrdinalIgnoreCase)) showVersionEnabled = on;
@@ -2136,6 +2143,7 @@ namespace MoLanRelay
                     + " OfflineNotice=" + (offlineNoticeEnabled ? "1" : "0")
                     + " AnnounceVersion=" + (announceVersionEnabled ? "1" : "0")
                     + " PreflightCheck=" + (preflightCheckEnabled ? "1" : "0")
+                    + " AntiCheat=" + (antiCheatEnabled ? "1" : "0")
                     + " StatusFps=" + (showFpsEnabled ? "1" : "0")
                     + " StatusPing=" + (showPingEnabled ? "1" : "0")
                     + " StatusVersion=" + (showVersionEnabled ? "1" : "0")
@@ -2158,6 +2166,7 @@ namespace MoLanRelay
                 known["OfflineNotice"] = offlineNoticeEnabled ? "1" : "0";
                 known["AnnounceVersion"] = announceVersionEnabled ? "1" : "0";
                 known["PreflightCheck"] = preflightCheckEnabled ? "1" : "0";
+                known["AntiCheat"] = antiCheatEnabled ? "1" : "0";
                 known["StatusFps"] = showFpsEnabled ? "1" : "0";
                 known["StatusPing"] = showPingEnabled ? "1" : "0";
                 known["StatusVersion"] = showVersionEnabled ? "1" : "0";
@@ -2248,6 +2257,7 @@ namespace MoLanRelay
                     case "chkMoOffline":     offlineNoticeEnabled = on; break;
                     case "chkMoAnnounce":    announceVersionEnabled = on; break;
                     case "chkMoPreflight":   preflightCheckEnabled = on; break;
+                    case "chkMoAntiCheat":   antiCheatEnabled = on; break;
                     case "chkMoFps":         showFpsEnabled = on; break;
                     case "chkMoPing":        showPingEnabled = on; break;
                     case "chkMoVersion":     showVersionEnabled = on; break;
@@ -2522,6 +2532,10 @@ namespace MoLanRelay
                 "chkMoChatLog", "聊天留档到「对局记录」", x2, y2, chatLogEnabled,
                 "OnOptionToggled");
             y2 += 26;
+            AddCheckBox(checkType, wm, addChild, page,
+                "chkMoAntiCheat", "反作弊校验（环境/文件/地图，默认关）", x2, y2, antiCheatEnabled,
+                "OnOptionToggled");
+            y2 += 26;
 
             // 右上角两个按钮：外观整套照抄设置窗口自己的「保存」按钮
             int pw = GetInt(page, "Width", 552);
@@ -2539,7 +2553,7 @@ namespace MoLanRelay
                 pw - bw - 16, 10, bw, bh, "OpenMatchFolderClick");
 
 
-            Log("options: 联机补丁页已就绪（18 个开关 + 打开日志/导出诊断/对局记录）");
+            Log("options: 联机补丁页已就绪（19 个开关 + 打开日志/导出诊断/对局记录）");
         }
 
         static void AddOptionButton(object parent, object wm, object refBtn, string name, string text,
@@ -2962,6 +2976,2170 @@ namespace MoLanRelay
             });
         }
 
+        // ==================================================================
+        // 反作弊（P1 + P2）
+        //
+        // P1：会话凭据/文件清单/地图哈希/房主随机 nonce 挑战
+        //     （ACHP / ACRQ / ACRS / ACHT / ACVD），分级处置：
+        //       1 = 提示不阻止；2 = 阻止并需房主确认；3 = 自动移出。
+        // P2：运行环境扫描（游戏目录可疑修改器文件、已知修改器进程、监听端口、
+        //     Cheat Engine 驱动）与游戏进程模块监控（gamemd 加载的可疑模块）。
+        // 限制：不做内核驱动、不改游戏文件、不自动上传；结果只留在本机
+        //       MoLanRelay.log 与 HMOL.anticheat.json。
+        // ==================================================================
+
+        const string AntiCheatVersion = "1";
+        const string AcHelloKind = "ACHP";
+        const string AcRequestKind = "ACRQ";
+        const string AcResponseKind = "ACRS";
+        const string AcHeartbeatKind = "ACHT";
+        const string AcVerdictKind = "ACVD";
+        const string AcReportFileName = "HMOL.anticheat.json";
+        const string AcHistoryFileName = "HMOL.anticheat.history.jsonl";
+        const string AcSessionFileName = "HMOL.session.txt";
+        const string AcSessionSecret = "HMOL-AC-SESSION-V1";
+        const int AcTrainerDefaultPort = 35271;
+
+        sealed class AntiCheatReport
+        {
+            public string Player = "";
+            public string SessionVersion = "";
+            public List<string> Packages = new List<string>();
+            public string SessionState = "legacy"; // legacy / signed / invalid
+            public string InstanceId = "";
+            public string GameKind = "";
+            public string Manifest = "";
+            public string MapSha = "";
+            public string Spawn = "";
+            public int Grade;
+            public List<string> Flags = new List<string>();
+            public List<string> Details = new List<string>();
+        }
+
+        sealed class AntiCheatPeer
+        {
+            public string Name = "";
+            public string Player = "";
+            public bool Responded;
+            public string Nonce = "";
+            public int Grade;
+            public List<string> Flags = new List<string>();
+            public string Manifest = "";
+            public string MapSha = "";
+            public string Spawn = "";
+            public string SessionState = "legacy";
+            public string HmolVersion = "";
+        }
+
+        sealed class AcSessionData
+        {
+            public bool Exists;
+            public bool Fresh;
+            public string Hmol = "";
+            public string Player = "";
+            public string LanPort = "";
+            public string AcVersion = "";
+            public string InstanceId = "";
+            public string GameKind = "";
+            public string ExeRel = "";
+            public string Manifest = "";
+            public string Nonce = "";
+            public string Time = "";
+            public string Sign = "";
+            public string RawWithoutSign = "";
+            public string AcEnabled = "";
+            public int AcGrade;
+            public string AcFlags = "";
+            public string AcLock = "";
+            public List<string> Packages = new List<string>();
+        }
+
+        sealed class AcEnvScan
+        {
+            public List<string> Flags = new List<string>();
+            public List<string> Details = new List<string>();
+            public List<int> Ports = new List<int>();
+        }
+
+        static object acCurrentLobby;
+        static int acRound;
+        static string acNonce = "";
+        static AntiCheatReport acLocalReport;
+        static readonly Dictionary<string, AntiCheatPeer> acPeers =
+            new Dictionary<string, AntiCheatPeer>(StringComparer.OrdinalIgnoreCase);
+        static readonly List<string> acPendingKickNames = new List<string>();
+        static readonly Dictionary<string, string> acPendingKickReasons =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, List<string>> acPendingKickFlags =
+            new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> acWarnedHostNonces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> acNotified = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> acRuntimeFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> acHistoryKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly object acHistoryLock = new object();
+        static readonly List<string> acVerdictExtraPeers = new List<string>();
+        static string acClientRoundNonce = "";
+        static readonly object acReportLock = new object();
+        static readonly object acMonitorGate = new object();
+        static readonly object acAbortGate = new object();
+        static bool acAbortTriggered;
+        static int acLastGrade;
+        static bool acLastHardBlock;
+        static bool acHostBlocked;
+        static bool acSessionLockActive;
+        static bool acMonitorStarted;
+        static volatile string acLocalSpawnDigest = "";
+
+        static void AcTick(object lobby)
+        {
+            acCurrentLobby = lobby;
+        }
+
+        static string AcNewNonce()
+        {
+            try
+            {
+                byte[] b = new byte[16];
+                using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) rng.GetBytes(b);
+                return AcHex(b);
+            }
+            catch { return Guid.NewGuid().ToString("N"); }
+        }
+
+        static string AcHex(byte[] bytes)
+        {
+            if (bytes == null) return "";
+            StringBuilder sb = new StringBuilder(bytes.Length * 2);
+            for (int i = 0; i < bytes.Length; i++) sb.Append(bytes[i].ToString("x2"));
+            return sb.ToString();
+        }
+
+        static string AcBase64(string text)
+            => Convert.ToBase64String(Encoding.UTF8.GetBytes(text ?? ""));
+
+        static List<string> AcDecodeLines(string b64)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(b64)) return new List<string>();
+                return new List<string>(Encoding.UTF8.GetString(Convert.FromBase64String(b64)).Split('\n'));
+            }
+            catch { return new List<string>(); }
+        }
+
+        static string AcEncodeLines(List<string> lines)
+        {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (i > 0) sb.Append('\n');
+                sb.Append(lines[i] ?? "");
+            }
+            return AcBase64(sb.ToString());
+        }
+
+        static string AcGet(List<string> lines, string key)
+        {
+            if (lines == null) return "";
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string line = lines[i] ?? "";
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                if (string.Equals(line.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase))
+                    return line.Substring(eq + 1).Trim();
+            }
+            return "";
+        }
+
+        static string AcFlagCsv(List<string> flags)
+        {
+            if (flags == null || flags.Count == 0) return "";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < flags.Count; i++)
+            {
+                if (string.IsNullOrEmpty(flags[i])) continue;
+                if (sb.Length > 0) sb.Append(',');
+                sb.Append(flags[i].Replace(",", ";"));
+            }
+            return sb.ToString();
+        }
+
+        static List<string> AcParseFlagCsv(string csv)
+        {
+            List<string> flags = new List<string>();
+            if (string.IsNullOrEmpty(csv)) return flags;
+            string[] parts = csv.Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string f = (parts[i] ?? "").Trim();
+                if (f.Length > 0 && !flags.Contains(f)) flags.Add(f);
+            }
+            return flags;
+        }
+
+        static void AcAddFlag(List<string> flags, string flag)
+        {
+            if (string.IsNullOrEmpty(flag) || flags == null || flags.Contains(flag)) return;
+            flags.Add(flag);
+        }
+
+        static bool AcHasFlag(List<string> flags, string flag)
+        {
+            if (flags == null || string.IsNullOrEmpty(flag)) return false;
+            return flags.Contains(flag);
+        }
+
+        /// <summary>反作弊历史记录文件所在目录（游戏根目录）。</summary>
+        static string AcHistoryRoot()
+        {
+            string root = SafeGetGamePath();
+            if (string.IsNullOrEmpty(root))
+            {
+                try { root = Path.GetDirectoryName(Path.GetDirectoryName(typeof(Relay).Assembly.Location)); }
+                catch { }
+            }
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return "";
+            return root;
+        }
+
+        /// <summary>本机玩家名：优先大厅玩家名，其次签名会话里启动器写入的昵称。</summary>
+        static string AcSelfPlayerName(AntiCheatReport report)
+        {
+            string name = Clean(MyPlayerName());
+            if (name.Length > 0) return name;
+            if (report != null)
+            {
+                name = Clean(report.Player);
+                if (name.Length > 0) return name;
+            }
+            try
+            {
+                AcSessionData sd = AcReadSessionFile();
+                name = Clean(sd.Player);
+                if (name.Length > 0) return name;
+            }
+            catch { }
+            return "本机玩家";
+        }
+
+        /// <summary>
+        /// 记录一次玩家级别的反作弊结果：写入 HMOL.anticheat.history.jsonl（一行一条 JSON），
+        /// 同一轮里同一玩家相同级别/特征/处置只记一次，避免心跳重复刷屏。
+        /// </summary>
+        static void AcRecordPlayer(string player, int grade, List<string> flags, string action, string stage, string host)
+        {
+            try
+            {
+                if (grade <= 0) return;
+                if (grade > 3) grade = 3;
+
+                string who = Clean(player);
+                if (who.Length == 0) who = "未知玩家";
+
+                List<string> cleanFlags = new List<string>();
+                if (flags != null)
+                {
+                    for (int i = 0; i < flags.Count; i++)
+                    {
+                        string f = Clean(flags[i]);
+                        if (f.Length > 0 && !cleanFlags.Contains(f)) cleanFlags.Add(f);
+                    }
+                }
+
+                string act = Clean(action);
+                string stg = Clean(stage);
+                string hostName = Clean(host);
+                string key = who + "|" + grade + "|" + act + "|" + stg + "|" + AcFlagCsv(cleanFlags);
+
+                string time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                StringBuilder sb = new StringBuilder();
+                sb.Append("{\"time\":\"").Append(AcJsonEscape(time)).Append("\",");
+                sb.Append("\"player\":\"").Append(AcJsonEscape(who)).Append("\",");
+                sb.Append("\"grade\":").Append(grade).Append(',');
+                sb.Append("\"flags\":[");
+                for (int i = 0; i < cleanFlags.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append('"').Append(AcJsonEscape(cleanFlags[i])).Append('"');
+                }
+                sb.Append("],");
+                sb.Append("\"action\":\"").Append(AcJsonEscape(act)).Append("\",");
+                sb.Append("\"stage\":\"").Append(AcJsonEscape(stg)).Append("\",");
+                sb.Append("\"source\":\"patch\",");
+                sb.Append("\"host\":\"").Append(AcJsonEscape(hostName)).Append("\"}\n");
+
+                string root = AcHistoryRoot();
+                lock (acHistoryLock)
+                {
+                    if (!acHistoryKeys.Add(key)) return;
+                    if (root.Length > 0)
+                        File.AppendAllText(Path.Combine(root, AcHistoryFileName), sb.ToString(), new UTF8Encoding(false));
+                }
+
+                Log("anticheat: 已记录玩家 " + who + " 级别=" + grade + " 处置=" + act
+                    + " 阶段=" + stg + " flags=" + AcFlagCsv(cleanFlags));
+            }
+            catch (Exception ex) { Log("anticheat: 写入作弊记录失败: " + ex.Message); }
+        }
+
+        static int AcFlagSeverity(string flag)
+        {
+            string f = (flag ?? "").ToLowerInvariant();
+            if (f.Length == 0) return 0;
+            if (f.StartsWith("module:ra2_trainer") || f.StartsWith("module:cheat")) return 3;
+            if (f == "file:ra2_trainer_backend.dll" || f == "file:ra2_trainer.exe") return 2;
+            if (f == "proc:ra2_trainer") return 2;
+            if (f == "wsock32_with_trainer") return 2;
+            if (f.StartsWith("module:outside:")) return 2;
+            if (f == "session_invalid_sign") return 2;
+            if (f == "memory:code_changed" || f == "memory:new_exec_page" || f == "cheat_combo") return 2;
+            if (f.StartsWith("hmol:")) return AcFlagSeverity(f.Substring(5));
+            return 1;
+        }
+
+        static int AcGradeOf(List<string> flags)
+        {
+            int max = 0;
+            if (flags == null) return 0;
+            for (int i = 0; i < flags.Count; i++) max = Math.Max(max, AcFlagSeverity(flags[i]));
+            return max;
+        }
+
+        static string AcFlagText(string flag)
+        {
+            string f = flag ?? "";
+            if (f == "file:ra2_trainer_backend.dll") return "检测到修改器文件 ra2_trainer_backend.dll";
+            if (f == "file:ra2_trainer_backend.toml") return "检测到修改器配置 ra2_trainer_backend.toml";
+            if (f == "file:ra2_trainer_backend.log") return "检测到修改器日志 ra2_trainer_backend.log";
+            if (f == "file:ra2_trainer.exe") return "检测到修改器程序 ra2_trainer.exe";
+            if (f == "proc:ra2_trainer") return "检测到修改器进程 ra2_trainer";
+            if (f == "proc:cheat_engine") return "检测到 Cheat Engine 进程";
+            if (f == "ce_driver") return "检测到 Cheat Engine 驱动文件";
+            if (f == "wsock32_proxy") return "游戏目录存在 wsock32.dll 代理";
+            if (f == "wsock32_with_trainer") return "wsock32.dll 代理与修改器文件同时存在";
+            if (f == "ac_disabled") return "已关闭反作弊校验";
+            if (f == "session_invalid_sign") return "HMOL 会话签名校验失败";
+            if (f.StartsWith("hmol:")) return "HMOL 检测到：" + AcFlagText(f.Substring(5));
+            if (f == "memory:code_changed") return "检测到游戏代码段在运行中被修改";
+            if (f == "memory:new_exec_page") return "检测到游戏进程出现新的可执行内存页";
+            if (f == "cheat_combo") return "同时检测到修改工具文件与进程/窗口特征";
+            if (f == "proc:cheat_window") return "检测到修改器/作弊工具窗口";
+            if (f == "proc:suspicious") return "检测到可疑修改/辅助工具进程";
+            if (f.StartsWith("proc:suspicious:")) return "检测到可疑修改/辅助工具进程 " + f.Substring("proc:suspicious:".Length);
+            if (f.StartsWith("file:suspicious:")) return "游戏目录存在可疑文件 " + f.Substring("file:suspicious:".Length);
+            if (f.StartsWith("file:")) return "检测到可疑文件 " + f.Substring("file:".Length);
+            if (f.StartsWith("proc:")) return "检测到可疑进程 " + f.Substring("proc:".Length);
+            if (f.StartsWith("port:")) return "检测到可疑监听端口 " + f.Substring("port:".Length);
+            if (f.StartsWith("module:outside:")) return "游戏进程加载了异常路径模块 " + f.Substring("module:outside:".Length);
+            if (f.StartsWith("module:")) return "游戏进程加载可疑模块 " + f.Substring("module:".Length);
+            return f;
+        }
+
+        static string AcFlagsText(List<string> flags)
+        {
+            if (flags == null || flags.Count == 0) return "无";
+            List<string> texts = new List<string>();
+            for (int i = 0; i < flags.Count && i < 6; i++)
+            {
+                string t = AcFlagText(flags[i]);
+                if (!texts.Contains(t)) texts.Add(t);
+            }
+            return string.Join("、", texts.ToArray());
+        }
+
+        static AcSessionData AcReadSessionFile()
+        {
+            AcSessionData d = new AcSessionData();
+            try
+            {
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, AcSessionFileName);
+                if (!File.Exists(path)) return d;
+                d.Exists = true;
+                d.Fresh = SessionStampIsFresh(path);
+                List<string> canonical = new List<string>();
+                foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    string line = raw == null ? "" : raw.Trim();
+                    if (line.Length == 0) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim().ToUpperInvariant();
+                    string v = line.Substring(eq + 1).Trim();
+                    if (k == "AC-SIGN") { d.Sign = v; continue; }
+                    canonical.Add(k + "=" + v);
+                    if (k == "HMOL") d.Hmol = v;
+                    else if (k == "LANPORT") d.LanPort = v;
+                    else if (k == "AC-VERSION") d.AcVersion = v;
+                    else if (k == "INSTANCE-ID") d.InstanceId = v;
+                    else if (k == "GAME-KIND") d.GameKind = v;
+                    else if (k == "AC-PLAYER") d.Player = v;
+                    else if (k == "EXE-REL") d.ExeRel = v;
+                    else if (k == "MANIFEST") d.Manifest = v;
+                    else if (k == "AC-NONCE") d.Nonce = v;
+                    else if (k == "AC-TIME") d.Time = v;
+                    else if (k == "AC-ENABLED") d.AcEnabled = v;
+                    else if (k == "AC-GRADE") { int ag; int.TryParse(v, out ag); d.AcGrade = ag; }
+                    else if (k == "AC-FLAGS") d.AcFlags = v;
+                    else if (k == "AC-LOCK") d.AcLock = v;
+                    else if (k == "PACKAGE" && v.Length > 0 && !d.Packages.Contains(v)) d.Packages.Add(v);
+                }
+                d.RawWithoutSign = string.Join("\n", canonical.ToArray());
+            }
+            catch (Exception ex) { Log("anticheat: 读取会话文件失败: " + ex.Message); }
+            return d;
+        }
+
+        static bool AcVerifySessionSign(AcSessionData d)
+        {
+            if (d == null || string.IsNullOrEmpty(d.Sign)) return false;
+            try
+            {
+                using (HMACSHA256 h = new HMACSHA256(Encoding.UTF8.GetBytes(AcSessionSecret)))
+                    return string.Equals(AcHex(h.ComputeHash(Encoding.UTF8.GetBytes(d.RawWithoutSign))), d.Sign, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// 读取会话里的实例锁定标记：HMOL 导出实例时可由导出者锁定「强制开启反作弊」，
+        /// 会话里会带 AC-LOCK=1（必须签名有效）。命中后本次对局即使补丁设置里反作弊关闭也按开启处理。
+        /// </summary>
+        static bool AcRefreshSessionLock()
+        {
+            try
+            {
+                AcSessionData sd = AcReadSessionFile();
+                acSessionLockActive = sd.Exists && sd.AcEnabled == "1" && sd.AcLock == "1" && AcVerifySessionSign(sd);
+            }
+            catch { acSessionLockActive = false; }
+            return acSessionLockActive;
+        }
+
+        /// <summary>反作弊本次对局是否生效：补丁设置开启，或会话被实例锁定强制开启。</summary>
+        static bool AcIsActive()
+        {
+            return antiCheatEnabled || acSessionLockActive;
+        }
+
+        static string AcQuickManifest(string root)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(root)) return "";
+                string[] names = { "gamemd.exe", "rulesmo.ini", "artmo.ini", "aimo.ini", "soundmo.ini", "RA2MO.ini", "spawner.xdp", "spawner2.xdp" };
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string p = Path.Combine(root, names[i]);
+                    if (!File.Exists(p)) continue;
+                    FileInfo fi = new FileInfo(p);
+                    sb.Append(names[i].ToLowerInvariant()).Append('|').Append(fi.Length).Append('|').Append(Sha256Of(p)).Append('\n');
+                }
+                if (sb.Length == 0) return "";
+                using (SHA256 sha = SHA256.Create())
+                    return AcHex(sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString())));
+            }
+            catch { return ""; }
+        }
+
+        static string AcSpawnDigestFromText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            try
+            {
+                string section = "";
+                List<string> keys = new List<string>();
+                List<string> names = new List<string>();
+                foreach (string raw in text.Split('\n'))
+                {
+                    string line = raw == null ? "" : raw.Trim();
+                    if (line.Length == 0 || line[0] == ';') continue;
+                    if (line[0] == '[' && line[line.Length - 1] == ']')
+                    {
+                        section = line.Substring(1, line.Length - 2).Trim().ToLowerInvariant();
+                        continue;
+                    }
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    string v = line.Substring(eq + 1).Trim();
+                    if (k == "name")
+                    {
+                        if (v.Length > 0 && !names.Contains(v)) names.Add(v);
+                        continue;
+                    }
+                    if (section == "settings")
+                    {
+                        // 每个客户端天然不同的字段（自己的阵营/颜色/观战/载入图）
+                        if (k == "side" || k == "color" || k == "isspectator" || k == "customloadscreen") continue;
+                        keys.Add(k + "=" + v);
+                    }
+                }
+                keys.Sort(StringComparer.Ordinal);
+                names.Sort(StringComparer.Ordinal);
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < keys.Count; i++) sb.Append(keys[i]).Append('\n');
+                sb.Append("players=").Append(string.Join(",", names.ToArray())).Append('\n');
+                using (SHA256 sha = SHA256.Create())
+                    return AcHex(sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString())));
+            }
+            catch { return ""; }
+        }
+
+        static string AcSafeSha(string path)
+        {
+            try { return File.Exists(path) ? Sha256Of(path) : ""; }
+            catch { return ""; }
+        }
+
+        static int AcReadTomlPort(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return 0;
+                foreach (string raw in File.ReadAllLines(path))
+                {
+                    string line = (raw ?? "").Trim();
+                    int hash = line.IndexOf('#');
+                    if (hash >= 0) line = line.Substring(0, hash).Trim();
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim().Trim('"', '\'').ToLowerInvariant();
+                    if (k != "port") continue;
+                    string v = line.Substring(eq + 1).Trim().Trim('"', '\'');
+                    int p;
+                    if (int.TryParse(v, out p) && p >= 1 && p <= 65535) return p;
+                }
+            }
+            catch { }
+            return 0;
+        }
+
+        /// <summary>
+        /// 只读扫描一个游戏根目录：可疑修改器文件、已知修改器进程、Cheat Engine 驱动、
+        /// 常见修改器监听端口。抽成接受 root 参数的纯函数，方便本地构造目录做单元测试。
+        /// </summary>
+        static AcEnvScan AcScanEnvironmentAt(string root)
+        {
+            AcEnvScan r = new AcEnvScan();
+            try
+            {
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return r;
+
+                HashSet<string> files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    foreach (string f in Directory.GetFiles(root)) files.Add(Path.GetFileName(f));
+                }
+                catch { }
+
+                bool hasBackendDll = files.Contains("ra2_trainer_backend.dll");
+                bool hasBackendExe = files.Contains("ra2_trainer.exe");
+                bool hasBackendToml = files.Contains("ra2_trainer_backend.toml");
+                bool hasBackendLog = files.Contains("ra2_trainer_backend.log");
+
+                if (hasBackendDll)
+                {
+                    AcAddFlag(r.Flags, "file:ra2_trainer_backend.dll");
+                    r.Details.Add("file=ra2_trainer_backend.dll sha=" + AcSafeSha(Path.Combine(root, "ra2_trainer_backend.dll")));
+                }
+                if (hasBackendExe)
+                {
+                    AcAddFlag(r.Flags, "file:ra2_trainer.exe");
+                    r.Details.Add("file=ra2_trainer.exe sha=" + AcSafeSha(Path.Combine(root, "ra2_trainer.exe")));
+                }
+                if (hasBackendToml)
+                {
+                    AcAddFlag(r.Flags, "file:ra2_trainer_backend.toml");
+                    int port = AcReadTomlPort(Path.Combine(root, "ra2_trainer_backend.toml"));
+                    if (port > 0 && !r.Ports.Contains(port)) r.Ports.Add(port);
+                    r.Details.Add("file=ra2_trainer_backend.toml port=" + port);
+                }
+                if (hasBackendLog)
+                {
+                    AcAddFlag(r.Flags, "file:ra2_trainer_backend.log");
+                    r.Details.Add("file=ra2_trainer_backend.log");
+                }
+                if (files.Contains("wsock32.dll"))
+                {
+                    AcAddFlag(r.Flags, "wsock32_proxy");
+                    r.Details.Add("file=wsock32.dll sha=" + AcSafeSha(Path.Combine(root, "wsock32.dll")));
+                    if (hasBackendDll || hasBackendExe || hasBackendToml || hasBackendLog)
+                        AcAddFlag(r.Flags, "wsock32_with_trainer");
+                }
+
+                foreach (string name in files)
+                {
+                    string lower = name.ToLowerInvariant();
+                    if (!lower.EndsWith(".dll") && !lower.EndsWith(".exe") && !lower.EndsWith(".toml")
+                        && !lower.EndsWith(".bat") && !lower.EndsWith(".cmd") && !lower.EndsWith(".ps1")) continue;
+                    bool hit = lower.Contains("trainer") || lower.Contains("cheat")
+                               || lower.Contains("修改") || lower.Contains("辅助") || lower.Contains("外挂")
+                               || lower.Contains("作弊") || lower.Contains("wemod");
+                    if (!hit) continue;
+                    if (lower == "ra2_trainer_backend.dll" || lower == "ra2_trainer.exe" || lower == "ra2_trainer_backend.toml") continue;
+                    AcAddFlag(r.Flags, "file:suspicious:" + lower);
+                    r.Details.Add("file=" + lower);
+                }
+
+                try
+                {
+                    Process[] ps = Process.GetProcesses();
+                    for (int i = 0; i < ps.Length; i++)
+                    {
+                        Process p = ps[i];
+                        try
+                        {
+                            string pn = (p.ProcessName ?? "").ToLowerInvariant();
+                            if (pn == "ra2_trainer")
+                            {
+                                AcAddFlag(r.Flags, "proc:ra2_trainer");
+                                r.Details.Add("process=ra2_trainer");
+                            }
+                            else if (pn.StartsWith("cheatengine") || pn.Contains("cheat engine") || pn.Contains("cheatengine"))
+                            {
+                                AcAddFlag(r.Flags, "proc:cheat_engine");
+                                r.Details.Add("process=" + pn);
+                            }
+                            else if (AcProcessNameSuspicious(pn))
+                            {
+                                AcAddFlag(r.Flags, "proc:suspicious:" + pn);
+                                r.Details.Add("process=" + pn);
+                            }
+
+                            string title = "";
+                            try { title = p.MainWindowTitle ?? ""; } catch { }
+                            if (title.Length > 0 && AcWindowTitleSuspicious(title, pn))
+                            {
+                                AcAddFlag(r.Flags, "proc:cheat_window");
+                                r.Details.Add("window=" + pn + ":" + title);
+                            }
+                        }
+                        catch { }
+                        finally { try { p.Dispose(); } catch { } }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    string drivers = Path.Combine(Environment.SystemDirectory, "drivers");
+                    if (File.Exists(Path.Combine(drivers, "dbk64.sys")) || File.Exists(Path.Combine(drivers, "dbk32.sys")))
+                    {
+                        AcAddFlag(r.Flags, "ce_driver");
+                        r.Details.Add("driver=dbk64/dbk32");
+                    }
+                }
+                catch { }
+
+                // 组合信号：可疑修改器文件 + 可疑进程/窗口 → 升级为 2 级
+                bool fileHit = false, procHit = false;
+                for (int i = 0; i < r.Flags.Count; i++)
+                {
+                    string fl = r.Flags[i];
+                    if (fl.StartsWith("file:ra2_trainer") || fl.StartsWith("file:suspicious:")) fileHit = true;
+                    if (fl == "proc:ra2_trainer" || fl == "proc:suspicious" || fl.StartsWith("proc:suspicious:") || fl == "proc:cheat_window")
+                        procHit = true;
+                }
+                if (fileHit && procHit) AcAddFlag(r.Flags, "cheat_combo");
+
+                try
+                {
+                    List<int> watch = new List<int>();
+                    watch.Add(AcTrainerDefaultPort);
+                    for (int i = 0; i < r.Ports.Count; i++) if (!watch.Contains(r.Ports[i])) watch.Add(r.Ports[i]);
+                    IPEndPoint[] eps = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+                    for (int i = 0; i < eps.Length; i++)
+                    {
+                        if (!watch.Contains(eps[i].Port)) continue;
+                        AcAddFlag(r.Flags, "port:" + eps[i].Port);
+                        r.Details.Add("listen=" + eps[i].ToString());
+                    }
+                }
+                catch { }
+            }
+            catch (Exception ex) { Log("anticheat: 环境扫描失败: " + ex.Message); }
+            return r;
+        }
+
+        static bool AcProcessNameSuspicious(string pn)
+        {
+            string n = (pn ?? "").ToLowerInvariant();
+            if (n.Length == 0) return false;
+            if (n.StartsWith("cheatengine") || n.Contains("cheat engine")) return false;
+            if (n.Contains("trainer") || n.Contains("cheat") || n.Contains("修改") || n.Contains("辅助")
+                || n.Contains("外挂") || n.Contains("作弊") || n.Contains("wemod") || n.Contains("gamemaster"))
+                return true;
+            return false;
+        }
+
+        static bool AcWindowTitleSuspicious(string title, string procName)
+        {
+            string t = (title ?? "").ToLowerInvariant();
+            if (t.Length == 0) return false;
+            string pn = (procName ?? "").ToLowerInvariant();
+            // 浏览器标题可能只是网页内容，不据此判修改器
+            string[] skip = { "chrome", "msedge", "firefox", "iexplore", "opera", "brave", "explorer", "360se", "qqbrowser" };
+            for (int i = 0; i < skip.Length; i++) if (pn.Contains(skip[i])) return false;
+            if (t.Contains("修改器") || t.Contains("修改大师") || t.Contains("红警修改") || t.Contains("尤里的复仇修改")
+                || t.Contains("外挂") || t.Contains("作弊") || t.Contains("cheat engine") || t.Contains("cheatengine")
+                || t.Contains("red alert 2 trainer") || t.Contains("ra2 trainer") || t.Contains("风灵月影")
+                || t.Contains("wemod") || t.Contains("trainer"))
+                return true;
+            return false;
+        }
+
+        // ---- P3：游戏进程内存/代码段只读巡检 ----
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, IntPtr nSize, out IntPtr lpNumberOfBytesRead);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr VirtualQueryEx(IntPtr hProcess, IntPtr lpAddress, out MEMORY_BASIC_INFORMATION lpBuffer, IntPtr dwLength);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MEMORY_BASIC_INFORMATION
+        {
+            public IntPtr BaseAddress;
+            public IntPtr AllocationBase;
+            public uint AllocationProtect;
+            public UIntPtr RegionSize;
+            public uint State;
+            public uint Protect;
+            public uint Type;
+        }
+
+        sealed class AcExecRegion
+        {
+            public long Address;
+            public byte[] Baseline;
+            public string Name = "";
+        }
+
+        sealed class AcMemorySnapshot
+        {
+            public List<AcExecRegion> Code = new List<AcExecRegion>();
+            public HashSet<long> PrivateExec = new HashSet<long>();
+            public DateTime Time;
+        }
+
+        sealed class AcMemState
+        {
+            public DateTime FirstSeen;
+            public AcMemorySnapshot Snapshot;
+            public bool AccessWarned;
+        }
+
+        static readonly Dictionary<int, AcMemState> acMemStates = new Dictionary<int, AcMemState>();
+        static readonly object acMemGate = new object();
+
+        static bool AcIsExecProtect(uint protect)
+        {
+            uint p = protect & 0xFF;
+            return p == 0x10 || p == 0x20 || p == 0x40 || p == 0x80;
+        }
+
+        static byte[] AcReadProcessBytes(IntPtr h, long address, int size)
+        {
+            if (h == IntPtr.Zero || size <= 0) return null;
+            byte[] buf = new byte[size];
+            IntPtr read;
+            bool ok = ReadProcessMemory(h, new IntPtr(address), buf, new IntPtr(size), out read);
+            if (!ok) return null;
+            int got = read.ToInt32();
+            if (got <= 0) return null;
+            if (got == size) return buf;
+            byte[] trimmed = new byte[got];
+            Array.Copy(buf, trimmed, got);
+            return trimmed;
+        }
+
+        static List<AcExecRegion> AcReadPeExecSections(string file, long moduleBase)
+        {
+            List<AcExecRegion> list = new List<AcExecRegion>();
+            try
+            {
+                if (string.IsNullOrEmpty(file) || !File.Exists(file)) return list;
+                using (FileStream fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (BinaryReader br = new BinaryReader(fs))
+                {
+                    if (fs.Length < 0x40) return list;
+                    fs.Position = 0x3C;
+                    int pe = br.ReadInt32();
+                    if (pe <= 0 || pe + 24 > fs.Length) return list;
+                    fs.Position = pe;
+                    uint sig = br.ReadUInt32();
+                    if (sig != 0x00004550) return list;
+                    br.ReadUInt16();
+                    int sectionCount = br.ReadUInt16();
+                    br.ReadInt32();
+                    br.ReadInt32();
+                    br.ReadInt32();
+                    int optSize = br.ReadUInt16();
+                    br.ReadUInt16();
+                    fs.Position = pe + 24 + optSize;
+                    for (int i = 0; i < sectionCount; i++)
+                    {
+                        if (fs.Position + 40 > fs.Length) break;
+                        byte[] nameBuf = br.ReadBytes(8);
+                        string name = Encoding.ASCII.GetString(nameBuf).TrimEnd('\0');
+                        uint virtualSize = br.ReadUInt32();
+                        uint virtualAddress = br.ReadUInt32();
+                        uint rawSize = br.ReadUInt32();
+                        br.ReadUInt32(); // raw ptr
+                        br.ReadBytes(12);
+                        uint characteristics = br.ReadUInt32();
+                        if ((characteristics & 0x20000000) == 0) continue;
+                        int size = (int)Math.Min(virtualSize != 0 ? virtualSize : rawSize, 32u * 1024 * 1024);
+                        if (size <= 0) continue;
+                        AcExecRegion r = new AcExecRegion();
+                        r.Address = moduleBase + virtualAddress;
+                        r.Name = name;
+                        r.Baseline = new byte[size];
+                        list.Add(r);
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        static AcMemorySnapshot AcCaptureMemorySnapshot(Process p)
+        {
+            IntPtr h = IntPtr.Zero;
+            try
+            {
+                if (p == null) return null;
+                h = OpenProcess(0x0010 | 0x0400, false, p.Id);
+                if (h == IntPtr.Zero) return null;
+
+                AcMemorySnapshot snap = new AcMemorySnapshot();
+                snap.Time = DateTime.Now;
+
+                try
+                {
+                    ProcessModule mm = p.MainModule;
+                    if (mm != null)
+                    {
+                        long baseAddr = mm.BaseAddress.ToInt64();
+                        List<AcExecRegion> secs = AcReadPeExecSections(mm.FileName, baseAddr);
+                        for (int i = 0; i < secs.Count; i++)
+                        {
+                            byte[] mem = AcReadProcessBytes(h, secs[i].Address, secs[i].Baseline.Length);
+                            if (mem == null) continue;
+                            secs[i].Baseline = mem;
+                            snap.Code.Add(secs[i]);
+                        }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    long addr = 0x10000;
+                    long limit = 0x7FFF0000;
+                    MEMORY_BASIC_INFORMATION mbi;
+                    IntPtr mbiSize = new IntPtr(Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION)));
+                    while (addr < limit)
+                    {
+                        if (VirtualQueryEx(h, new IntPtr(addr), out mbi, mbiSize) == IntPtr.Zero) break;
+                        long baseAddr = mbi.BaseAddress.ToInt64();
+                        long regionSize = (long)mbi.RegionSize.ToUInt64();
+                        if (regionSize <= 0) break;
+                        if (mbi.State == 0x1000 && mbi.Type == 0x20000 && AcIsExecProtect(mbi.Protect))
+                            snap.PrivateExec.Add(baseAddr);
+                        addr = baseAddr + regionSize;
+                    }
+                }
+                catch { }
+
+                return snap;
+            }
+            catch { return null; }
+            finally { if (h != IntPtr.Zero) try { CloseHandle(h); } catch { } }
+        }
+
+        static void AcCompareMemorySnapshot(Process p, AcMemorySnapshot baseline, List<string> flags, List<string> details)
+        {
+            if (p == null || baseline == null) return;
+            IntPtr h = IntPtr.Zero;
+            try
+            {
+                h = OpenProcess(0x0010 | 0x0400, false, p.Id);
+                if (h == IntPtr.Zero) return;
+
+                for (int i = 0; i < baseline.Code.Count; i++)
+                {
+                    AcExecRegion r = baseline.Code[i];
+                    byte[] cur = AcReadProcessBytes(h, r.Address, r.Baseline.Length);
+                    if (cur == null || cur.Length != r.Baseline.Length) continue;
+                    int changed = 0;
+                    long firstOffset = -1;
+                    for (int j = 0; j < cur.Length; j++)
+                    {
+                        if (cur[j] == r.Baseline[j]) continue;
+                        changed++;
+                        if (firstOffset < 0) firstOffset = j;
+                    }
+                    if (changed > 0)
+                    {
+                        AcAddFlag(flags, "memory:code_changed");
+                        details.Add("memory=code_changed section=" + r.Name + " addr=0x"
+                            + (r.Address + firstOffset).ToString("X") + " changed_bytes=" + changed);
+                    }
+                }
+
+                long addr = 0x10000;
+                long limit = 0x7FFF0000;
+                MEMORY_BASIC_INFORMATION mbi;
+                IntPtr mbiSize = new IntPtr(Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION)));
+                while (addr < limit)
+                {
+                    if (VirtualQueryEx(h, new IntPtr(addr), out mbi, mbiSize) == IntPtr.Zero) break;
+                    long baseAddr = mbi.BaseAddress.ToInt64();
+                    long regionSize = (long)mbi.RegionSize.ToUInt64();
+                    if (regionSize <= 0) break;
+                    if (mbi.State == 0x1000 && mbi.Type == 0x20000 && AcIsExecProtect(mbi.Protect)
+                        && !baseline.PrivateExec.Contains(baseAddr))
+                    {
+                        AcAddFlag(flags, "memory:new_exec_page");
+                        details.Add("memory=new_exec_page addr=0x" + baseAddr.ToString("X")
+                            + " size=0x" + regionSize.ToString("X") + " protect=0x" + mbi.Protect.ToString("X"));
+                    }
+                    addr = baseAddr + regionSize;
+                }
+            }
+            catch { }
+            finally { if (h != IntPtr.Zero) try { CloseHandle(h); } catch { } }
+        }
+
+        static void AcProcessMemoryMonitor(Process p, List<string> flags, List<string> details)
+        {
+            try
+            {
+                if (p == null) return;
+                int pid = p.Id;
+                AcMemState st;
+                lock (acMemGate)
+                {
+                    if (!acMemStates.TryGetValue(pid, out st))
+                    {
+                        st = new AcMemState();
+                        st.FirstSeen = DateTime.Now;
+                        acMemStates[pid] = st;
+                    }
+                }
+
+                if (st.Snapshot == null)
+                {
+                    double age;
+                    try { age = (DateTime.Now - p.StartTime).TotalSeconds; }
+                    catch { age = 999; }
+                    double sinceSeen = (DateTime.Now - st.FirstSeen).TotalSeconds;
+                    if (age < 12 && sinceSeen < 10) return;
+
+                    AcMemorySnapshot snap = AcCaptureMemorySnapshot(p);
+                    if (snap == null)
+                    {
+                        if (!st.AccessWarned)
+                        {
+                            st.AccessWarned = true;
+                            Log("anticheat: 无法读取 gamemd 内存（可能权限不足），跳过代码/内存巡检");
+                        }
+                        return;
+                    }
+                    st.Snapshot = snap;
+                    Log("anticheat: 已建立 gamemd 内存基线 pid=" + pid + " 代码段数=" + snap.Code.Count
+                        + " 私有可执行页=" + snap.PrivateExec.Count);
+                    return;
+                }
+
+                AcCompareMemorySnapshot(p, st.Snapshot, flags, details);
+            }
+            catch (Exception ex) { WarnOnce("acmemex", "", "anticheat: 内存巡检异常: " + ex.Message); }
+        }
+
+        static AntiCheatReport AcBuildLocalReport(object lobby, bool isHost)
+        {
+            AntiCheatReport r = new AntiCheatReport();
+            try
+            {
+                string root = SafeGetGamePath();
+                if (string.IsNullOrEmpty(root))
+                {
+                    try { root = Path.GetDirectoryName(Path.GetDirectoryName(typeof(Relay).Assembly.Location)); } catch { }
+                }
+
+                AcSessionData sd = AcReadSessionFile();
+                r.SessionVersion = sd.Hmol;
+                r.Packages = new List<string>(sd.Packages);
+                r.InstanceId = sd.InstanceId;
+                r.GameKind = sd.GameKind;
+                r.Player = Clean(sd.Player);
+                if (r.Player.Length == 0) r.Player = Clean(MyPlayerName());
+
+                if (!string.IsNullOrEmpty(sd.Sign))
+                {
+                    bool ok = AcVerifySessionSign(sd);
+                    r.SessionState = ok ? "signed" : "invalid";
+                    if (!ok) AcAddFlag(r.Flags, "session_invalid_sign");
+                }
+                else r.SessionState = "legacy";
+
+                if (!string.IsNullOrEmpty(sd.Manifest)) r.Manifest = sd.Manifest;
+                else if (lobby != null)
+                {
+                    string lfh = Clean(GetMember(lobby, "localFileHash") as string);
+                    if (lfh.Length > 0) r.Manifest = lfh;
+                }
+                if (string.IsNullOrEmpty(r.Manifest) && !string.IsNullOrEmpty(root)) r.Manifest = AcQuickManifest(root);
+
+                try
+                {
+                    r.MapSha = LocalMapSha(lobby);
+                    if (string.IsNullOrEmpty(r.MapSha)) r.MapSha = isHost ? pendingHashSha : remoteMapSha;
+                }
+                catch { }
+
+                if (!AcIsActive()) AcAddFlag(r.Flags, "ac_disabled");
+                else
+                {
+                    AcEnvScan env = AcScanEnvironmentAt(root);
+                    for (int i = 0; i < env.Flags.Count; i++) AcAddFlag(r.Flags, env.Flags[i]);
+                    for (int i = 0; i < env.Details.Count; i++) if (!r.Details.Contains(env.Details[i])) r.Details.Add(env.Details[i]);
+                }
+
+                lock (acRuntimeFlags)
+                {
+                    foreach (string f in acRuntimeFlags) AcAddFlag(r.Flags, f);
+                }
+
+                // 启动器侧（HMOL）开启反作弊后的环境扫描结果：合并进本机报告，补丁侧据此拦截开局
+                if (sd.AcEnabled == "1")
+                {
+                    List<string> hf = AcParseFlagCsv(sd.AcFlags);
+                    if (hf.Count == 0 && sd.AcGrade > 0) hf.Add("unknown");
+                    for (int i = 0; i < hf.Count; i++)
+                    {
+                        if (hf[i] == "ac_disabled") continue;
+                        AcAddFlag(r.Flags, "hmol:" + hf[i]);
+                    }
+                }
+
+                lock (acReportLock) if (!string.IsNullOrEmpty(acLocalSpawnDigest)) r.Spawn = acLocalSpawnDigest;
+
+                r.Grade = AcGradeOf(r.Flags);
+                lock (acReportLock) acLocalReport = r;
+            }
+            catch (Exception ex) { Log("anticheat: 生成本机报告失败: " + ex.Message); }
+            return r;
+        }
+
+        static List<string> AcBuildRequestLines(AntiCheatReport report)
+        {
+            List<string> lines = new List<string>();
+            lines.Add("ac=" + AntiCheatVersion);
+            lines.Add("player=" + (report != null ? Clean(report.Player) : ""));
+            lines.Add("nonce=" + acNonce);
+            lines.Add("mapsha=" + (report != null ? report.MapSha : ""));
+            lines.Add("spawn=" + (report != null ? report.Spawn : ""));
+            lines.Add("hostgrade=" + (report != null ? report.Grade : 0));
+            lines.Add("hostflags=" + (report != null ? AcFlagCsv(report.Flags) : ""));
+            lines.Add("hostmanifest=" + (report != null ? report.Manifest : ""));
+            return lines;
+        }
+
+        static List<string> AcBuildResponseLines(AntiCheatReport mine, string nonce)
+        {
+            List<string> lines = new List<string>();
+            lines.Add("ac=" + AntiCheatVersion);
+            lines.Add("nonce=" + (nonce ?? ""));
+            lines.Add("player=" + (mine != null ? Clean(mine.Player) : ""));
+            lines.Add("hmol=" + (mine != null ? mine.SessionVersion : ""));
+            lines.Add("manifest=" + (mine != null ? mine.Manifest : ""));
+            lines.Add("mapsha=" + (mine != null ? mine.MapSha : ""));
+            lines.Add("spawn=" + (mine != null ? mine.Spawn : ""));
+            lines.Add("grade=" + (mine != null ? mine.Grade : 0));
+            lines.Add("flags=" + (mine != null ? AcFlagCsv(mine.Flags) : ""));
+            lines.Add("session=" + (mine != null ? mine.SessionState : "legacy"));
+            return lines;
+        }
+
+        static void AcBeginRound(object lobby)
+        {
+            acCurrentLobby = lobby;
+            acRound++;
+            acLastHardBlock = false;
+            acHostBlocked = false;
+            lock (acPeers) acPeers.Clear();
+            lock (acPendingKickNames)
+            {
+                acPendingKickNames.Clear();
+                acPendingKickReasons.Clear();
+                acPendingKickFlags.Clear();
+            }
+            lock (acHistoryLock) acHistoryKeys.Clear();
+            lock (acVerdictExtraPeers) acVerdictExtraPeers.Clear();
+            acNotified.Clear();
+            acNonce = "";
+
+            AcRefreshSessionLock();
+            if (!AcIsActive())
+            {
+                Log("anticheat: 已关闭，跳过本轮校验");
+                return;
+            }
+            if (acSessionLockActive && !antiCheatEnabled)
+                Log("anticheat: 本次会话由 HMOL 实例锁定（AC-LOCK=1）强制启用");
+
+            acNonce = AcNewNonce();
+            AntiCheatReport report = AcBuildLocalReport(lobby, true);
+            acLastGrade = report.Grade;
+
+            if (report.Grade > 0)
+            {
+                string selfName = AcSelfPlayerName(report);
+                AcRecordPlayer(selfName, report.Grade, report.Flags,
+                    report.Grade >= 2 ? "blocked" : "warn", "preflight", selfName);
+                string own = "本机反作弊环境提示：" + AcFlagsText(report.Flags);
+                Notice(lobby, own, report.Grade == 0);
+                Log("anticheat: " + own + " | " + string.Join("; ", report.Details.ToArray()));
+            }
+
+            string frame = CtrlFrame(AcRequestKind, AcEncodeLines(AcBuildRequestLines(report)));
+            int sent = 0;
+            try
+            {
+                string me = Clean(MyPlayerName());
+                IList list = GetMember(lobby, "Players") as IList;
+                if (list != null)
+                {
+                    object[] arr = new object[list.Count];
+                    try { list.CopyTo(arr, 0); } catch { arr = new object[0]; }
+                    foreach (object o in arr)
+                    {
+                        LANPlayerInfo lp = o as LANPlayerInfo;
+                        if (lp == null || lp.TcpClient == null) continue;
+                        string n = Clean(lp.Name);
+                        if (n.Length == 0 || SameName(n, me)) continue;
+                        SendLocked(lp, frame);
+                        sent++;
+                    }
+                }
+            }
+            catch (Exception ex) { Log("anticheat: 发送校验请求失败: " + ex.Message); }
+
+            Log("anticheat: 开始第 " + acRound + " 轮校验 nonce=" + acNonce.Substring(0, Math.Min(8, acNonce.Length))
+                + " 本机级别=" + report.Grade + " flags=" + AcFlagCsv(report.Flags) + " 已发=" + sent + " 人");
+            AcWriteReportFile(lobby, "preflight");
+        }
+
+        static void AcOnHello(object lobby, string from, string b64)
+        {
+            Log("anticheat: 收到能力声明 from='" + from + "'");
+        }
+
+        static void AcOnRequest(object lobby, string from, string b64)
+        {
+            try
+            {
+                List<string> lines = AcDecodeLines(b64);
+                string nonce = AcGet(lines, "nonce");
+                lock (acHistoryLock)
+                {
+                    if (!string.Equals(acClientRoundNonce, nonce ?? "", StringComparison.OrdinalIgnoreCase))
+                    {
+                        acClientRoundNonce = nonce ?? "";
+                        acHistoryKeys.Clear();
+                    }
+                }
+                string hostMap = AcGet(lines, "mapsha");
+                int hostGrade;
+                int.TryParse(AcGet(lines, "hostgrade"), out hostGrade);
+                List<string> hostFlags = AcParseFlagCsv(AcGet(lines, "hostflags"));
+                acCurrentLobby = lobby;
+                AcRefreshSessionLock();
+
+                // 房主自身环境未通过反作弊校验：客机拒绝启动，避免跟着有问题的房主开局
+                bool hostBlocked = AcIsActive() && (hostGrade >= 2 || AcGradeOf(hostFlags) >= 2);
+                acHostBlocked = hostBlocked;
+
+                string hostName = Clean(from);
+                if (hostName.Length == 0) hostName = Clean(AcGet(lines, "player"));
+                int hostTotalGrade = Math.Max(Math.Max(0, Math.Min(3, hostGrade)), AcGradeOf(hostFlags));
+                if (hostTotalGrade >= 1)
+                {
+                    AcRecordPlayer(hostName, hostTotalGrade, hostFlags,
+                        hostTotalGrade >= 2 ? "host_blocked" : "host_warn",
+                        "preflight", hostName);
+                }
+
+                string warnKey = (nonce ?? "") + "|host";
+                lock (acNotified)
+                {
+                    if (hostBlocked && acWarnedHostNonces.Add(warnKey))
+                    {
+                        string msg = "⚠ 房主反作弊校验未通过：" + AcFlagsText(hostFlags) + "（本机将拒绝启动这张对局）";
+                        Notice(lobby, msg, false);
+                        Log("anticheat: " + msg);
+                    }
+                }
+
+                AntiCheatReport mine;
+                if (!AcIsActive())
+                {
+                    mine = new AntiCheatReport();
+                    mine.Grade = 1;
+                    mine.Flags.Add("ac_disabled");
+                    mine.SessionState = "legacy";
+                    lock (acReportLock) acLocalReport = mine;
+                }
+                else
+                {
+                    mine = AcBuildLocalReport(lobby, false);
+                }
+
+                if (mine.Grade >= 1)
+                {
+                    string selfName = AcSelfPlayerName(mine);
+                    AcRecordPlayer(selfName, mine.Grade, mine.Flags,
+                        mine.Grade >= 2 ? "blocked" : "warn", "preflight", hostName);
+                }
+
+                if (!string.IsNullOrEmpty(hostMap) && !string.IsNullOrEmpty(mine.MapSha)
+                    && !string.Equals(hostMap, mine.MapSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    Log("anticheat: 本机地图哈希与房主不一致 local=" + Short(mine.MapSha) + " host=" + Short(hostMap));
+                }
+
+                string frame = CtrlFrame(AcResponseKind, AcEncodeLines(AcBuildResponseLines(mine, nonce)));
+                int sent = 0;
+                if (hostClient != null)
+                {
+                    SendClientLocked(hostClient, hostEncoding, frame);
+                    sent++;
+                }
+                MethodInfo sm = FindMethod(lobby.GetType(), "SendMessageToHost", 1);
+                if (sm != null)
+                {
+                    sm.Invoke(lobby, new object[] { frame });
+                    sent++;
+                }
+
+                Log("anticheat: 已回复房主校验请求 级别=" + mine.Grade + " flags=" + AcFlagCsv(mine.Flags)
+                    + " nonce长度=" + nonce.Length + " 通道=" + sent);
+                AcWriteReportFile(lobby, "request");
+            }
+            catch (Exception ex) { Log("anticheat: 处理请求失败: " + ex.Message); }
+        }
+
+        static void AcOnResponse(object lobby, string from, string b64)
+        {
+            try
+            {
+                List<string> lines = AcDecodeLines(b64);
+                AntiCheatPeer p = new AntiCheatPeer();
+                p.Name = Clean(from);
+                p.Player = Clean(AcGet(lines, "player"));
+                if (p.Name.Length == 0) p.Name = p.Player;
+                p.Responded = true;
+                p.Nonce = AcGet(lines, "nonce");
+                int g;
+                int.TryParse(AcGet(lines, "grade"), out g);
+                p.Grade = Math.Max(0, Math.Min(3, g));
+                p.Flags = AcParseFlagCsv(AcGet(lines, "flags"));
+                p.Manifest = AcGet(lines, "manifest");
+                p.MapSha = AcGet(lines, "mapsha");
+                p.Spawn = AcGet(lines, "spawn");
+                p.SessionState = AcGet(lines, "session");
+                p.HmolVersion = AcGet(lines, "hmol");
+                lock (acPeers) acPeers[p.Name] = p;
+                Log("anticheat: 收到 " + (p.Name.Length == 0 ? "?" : p.Name) + " 校验应答 级别=" + p.Grade
+                    + " flags=" + AcFlagCsv(p.Flags)
+                    + " nonce匹配=" + (string.Equals(p.Nonce, acNonce, StringComparison.OrdinalIgnoreCase) ? "1" : "0"));
+            }
+            catch (Exception ex) { Log("anticheat: 解析应答失败: " + ex.Message); }
+        }
+
+        static int AcEvaluateHost(object lobby, List<string> blockIssues, List<string> warnings, out string extra)
+        {
+            extra = "";
+            acLastHardBlock = false;
+            lock (acPendingKickNames)
+            {
+                acPendingKickNames.Clear();
+                acPendingKickReasons.Clear();
+                acPendingKickFlags.Clear();
+            }
+            if (!AcIsActive()) return 0;
+
+            bool hardBlock = false;
+
+            AntiCheatReport mine;
+            lock (acReportLock) { mine = acLocalReport; }
+            if (mine == null) mine = AcBuildLocalReport(lobby, true);
+
+            int max = mine.Grade;
+            List<string> kicks = new List<string>();
+            string hostName = AcSelfPlayerName(mine);
+
+            if (mine.Grade >= 2) { blockIssues.Add("本机环境校验未通过：" + AcFlagsText(mine.Flags)); hardBlock = true; }
+            else if (mine.Grade == 1) warnings.Add("本机环境提示：" + AcFlagsText(mine.Flags));
+
+            string me = Clean(MyPlayerName());
+            IList list = GetMember(lobby, "Players") as IList;
+            if (list != null)
+            {
+                object[] arr = new object[list.Count];
+                try { list.CopyTo(arr, 0); } catch { arr = new object[0]; }
+
+                foreach (object o in arr)
+                {
+                    LANPlayerInfo lp = o as LANPlayerInfo;
+                    if (lp == null || lp.TcpClient == null) continue;
+                    string name = Clean(lp.Name);
+                    if (name.Length == 0 || SameName(name, me)) continue;
+
+                    AntiCheatPeer p = null;
+                    lock (acPeers) acPeers.TryGetValue(name, out p);
+                    if (p == null || !p.Responded)
+                    {
+                        blockIssues.Add(name + " 未响应反作弊校验（旧版补丁、丢包或未开启反作弊）");
+                        AcRecordPlayer(name, 2, new List<string> { "no_response" }, "blocked", "preflight", hostName);
+                        max = Math.Max(max, 2);
+                        hardBlock = true;
+                        continue;
+                    }
+
+                    if (!string.Equals(p.Nonce, acNonce, StringComparison.OrdinalIgnoreCase))
+                    {
+                        blockIssues.Add(name + " 的反作弊应答 nonce 不匹配（可能被重放）");
+                        AcAddFlag(p.Flags, "nonce_mismatch");
+                        if (p.Grade < 2) p.Grade = 2;
+                        AcRecordPlayer(name, p.Grade, p.Flags, "blocked", "preflight", hostName);
+                        max = Math.Max(max, 2);
+                        hardBlock = true;
+                        continue;
+                    }
+
+                    if (AcHasFlag(p.Flags, "ac_disabled"))
+                    {
+                        blockIssues.Add(name + " 未开启反作弊校验，无法确认其环境（请让对方在「设置 → 高级」开启反作弊，或使用同一强制反作弊实例）");
+                        AcAddFlag(p.Flags, "ac_disabled");
+                        if (p.Grade < 2) p.Grade = 2;
+                        AcRecordPlayer(name, p.Grade, p.Flags, "blocked", "preflight", hostName);
+                        max = Math.Max(max, 2);
+                        hardBlock = true;
+                        continue;
+                    }
+
+                    if (!string.IsNullOrEmpty(mine.Manifest) && !string.IsNullOrEmpty(p.Manifest)
+                        && !string.Equals(mine.Manifest, p.Manifest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        blockIssues.Add(name + " 的游戏文件清单与房主不一致");
+                        AcAddFlag(p.Flags, "manifest_mismatch");
+                        if (p.Grade < 2) p.Grade = 2;
+                        max = Math.Max(max, 2);
+                        hardBlock = true;
+                    }
+                    if (!string.IsNullOrEmpty(mine.MapSha) && !string.IsNullOrEmpty(p.MapSha)
+                        && !string.Equals(mine.MapSha, p.MapSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        blockIssues.Add(name + " 的地图哈希与房主不一致");
+                        AcAddFlag(p.Flags, "map_mismatch");
+                        if (p.Grade < 2) p.Grade = 2;
+                        max = Math.Max(max, 2);
+                        hardBlock = true;
+                    }
+
+                    if (p.Grade >= 1)
+                    {
+                        string peerAction = p.Grade >= 3 ? "kicked" : (p.Grade == 2 ? "blocked" : "warn");
+                        AcRecordPlayer(name, p.Grade, p.Flags, peerAction, "preflight", hostName);
+                    }
+
+                    max = Math.Max(max, p.Grade);
+                    if (p.Grade >= 3)
+                    {
+                        string reason = AcFlagsText(p.Flags);
+                        lock (acPendingKickNames)
+                        {
+                            if (!acPendingKickNames.Contains(name)) acPendingKickNames.Add(name);
+                            acPendingKickReasons[name] = reason;
+                            acPendingKickFlags[name] = new List<string>(p.Flags);
+                        }
+                        kicks.Add(name + "（" + reason + "）");
+                        hardBlock = true;
+                    }
+                    else if (p.Grade == 2)
+                    {
+                        blockIssues.Add(name + " 的反作弊校验未通过：" + AcFlagsText(p.Flags));
+                        hardBlock = true;
+                    }
+                    else if (p.Grade == 1)
+                    {
+                        warnings.Add(name + " 环境提示：" + AcFlagsText(p.Flags));
+                    }
+                }
+            }
+
+            acLastGrade = max;
+            acLastHardBlock = hardBlock;
+            if (kicks.Count > 0) extra = "反作弊自动处置：" + string.Join("、", kicks.ToArray());
+            return max;
+        }
+
+        static string AcPerformPendingKicks(object lobby)
+        {
+            if (lobby == null) return "";
+            List<string> names = new List<string>();
+            lock (acPendingKickNames)
+            {
+                names.AddRange(acPendingKickNames);
+                acPendingKickNames.Clear();
+            }
+            if (names.Count == 0)
+            {
+                lock (acPendingKickNames)
+                {
+                    acPendingKickReasons.Clear();
+                    acPendingKickFlags.Clear();
+                }
+                return "";
+            }
+
+            List<string> done = new List<string>();
+            foreach (string name in names)
+            {
+                string reason = "";
+                List<string> kickFlags = null;
+                lock (acPendingKickNames)
+                {
+                    acPendingKickReasons.TryGetValue(name, out reason);
+                    acPendingKickFlags.TryGetValue(name, out kickFlags);
+                }
+                if (kickFlags != null)
+                {
+                    AcRecordPlayer(name, 3, kickFlags, "kicked", "preflight", AcSelfPlayerName(null));
+                    AntiCheatPeer kickedPeer = null;
+                    lock (acPeers) acPeers.TryGetValue(name, out kickedPeer);
+                    string sessionState = kickedPeer != null ? kickedPeer.SessionState : "signed";
+                    lock (acVerdictExtraPeers)
+                        acVerdictExtraPeers.Add(name + "|3|" + AcFlagCsv(kickFlags) + "|" + sessionState);
+                }
+                LANPlayerInfo lp = FindPlayerIn(lobby, name);
+                if (lp == null || lp.TcpClient == null)
+                {
+                    Log("anticheat: 找不到要移出的玩家 " + name);
+                    continue;
+                }
+
+                string text = "[反作弊] " + name + " 已被移出房间：" + (string.IsNullOrEmpty(reason) ? "检测到作弊特征" : reason);
+                try
+                {
+                    MethodInfo bm = FindMethod(lobby.GetType(), "BroadcastMessage", 1);
+                    if (bm != null && bm.GetParameters()[0].ParameterType == typeof(string))
+                        bm.Invoke(lobby, new object[] { "GLCHAT System\u00010\u0001" + text });
+                }
+                catch { }
+                Notice(lobby, text, false);
+                try { lp.TcpClient.Client.Shutdown(SocketShutdown.Both); }
+                catch (Exception ex) { Log("anticheat: 断开 " + name + " 失败: " + ex.Message); }
+                Log("anticheat: " + text);
+                done.Add(name);
+            }
+            lock (acPendingKickNames)
+            {
+                acPendingKickReasons.Clear();
+                acPendingKickFlags.Clear();
+            }
+
+            if (done.Count > 0)
+            {
+                lock (acPeers) { foreach (string n in done) acPeers.Remove(n); }
+                AcWriteReportFile(lobby, "kick");
+                return "已移出：" + string.Join("、", done.ToArray());
+            }
+            return "";
+        }
+
+        static void AcBroadcastVerdict(object lobby)
+        {
+            try
+            {
+                if (!AcIsActive() || lobby == null || !IsHostOf(lobby)) return;
+                StringBuilder sb = new StringBuilder();
+                sb.Append("ac=").Append(AntiCheatVersion).Append('\n');
+                sb.Append("result=").Append(acLastGrade).Append('\n');
+                sb.Append("nonce=").Append(acNonce).Append('\n');
+                lock (acPeers)
+                {
+                    foreach (KeyValuePair<string, AntiCheatPeer> kv in acPeers)
+                        sb.Append("peer=").Append(kv.Key).Append('|').Append(kv.Value.Grade).Append('|')
+                          .Append(AcFlagCsv(kv.Value.Flags)).Append('|').Append(kv.Value.SessionState).Append('\n');
+                }
+                lock (acVerdictExtraPeers)
+                {
+                    for (int i = 0; i < acVerdictExtraPeers.Count; i++)
+                        sb.Append("peer=").Append(acVerdictExtraPeers[i]).Append('\n');
+                }
+                string frame = CtrlFrame(AcVerdictKind, AcEncodeLines(new List<string>(sb.ToString().Split('\n'))));
+                SendCtrlToPeers(lobby, frame);
+            }
+            catch (Exception ex) { Log("anticheat: 广播裁定失败: " + ex.Message); }
+        }
+
+        static void AcOnVerdict(object lobby, string from, string b64)
+        {
+            try
+            {
+                List<string> lines = AcDecodeLines(b64);
+                string result = AcGet(lines, "result");
+                string reason = AcGet(lines, "reason");
+                string hostName = Clean(from);
+                Log("anticheat: 收到房主裁定 result=" + result + " from='" + from + "'");
+
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    string line = lines[i] ?? "";
+                    if (!line.StartsWith("peer=", StringComparison.OrdinalIgnoreCase)) continue;
+                    string[] parts = line.Substring(5).Split('|');
+                    if (parts.Length < 3) continue;
+                    string name = Clean(parts[0]);
+                    int grade;
+                    if (!int.TryParse(parts[1], out grade)) grade = 0;
+                    List<string> flags = AcParseFlagCsv(parts[2]);
+                    if (name.Length == 0 || grade < 1) continue;
+                    string action = grade >= 3 ? "kicked" : (grade == 2 ? "blocked" : "warn");
+                    AcRecordPlayer(name, grade, flags, action, "verdict", hostName);
+                }
+
+                if (string.Equals(result, "abort", StringComparison.OrdinalIgnoreCase))
+                {
+                    string culprit = Clean(AcGet(lines, "culprit"));
+                    int culpritGrade;
+                    int.TryParse(AcGet(lines, "culpritgrade"), out culpritGrade);
+                    List<string> culpritFlags = AcParseFlagCsv(AcGet(lines, "culpritflags"));
+                    if (culprit.Length > 0 && culpritGrade >= 1)
+                        AcRecordPlayer(culprit, culpritGrade, culpritFlags, "aborted", "ingame", hostName);
+                    AcAbortMatch("房主裁定中止对局：" + (reason.Length > 0 ? reason : "检测到作弊特征"));
+                }
+                AcWriteReportFile(lobby, "verdict");
+            }
+            catch { }
+        }
+
+        /// <summary>本机进程里所有 gamemd.exe 都结束掉（强制中止当前对局）。</summary>
+        static void AcKillGameProcessesNow(string reason)
+        {
+            try
+            {
+                Process[] ps = Process.GetProcessesByName("gamemd");
+                if (ps == null || ps.Length == 0) return;
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    int pid = 0;
+                    try
+                    {
+                        pid = ps[i].Id;
+                        ps[i].Kill();
+                        Log("anticheat: 已强制结束 gamemd pid=" + pid + " 原因=" + reason);
+                    }
+                    catch (Exception ex) { Log("anticheat: 强制结束 gamemd 失败 pid=" + pid + ": " + ex.Message); }
+                    finally { try { ps[i].Dispose(); } catch { } }
+                }
+            }
+            catch (Exception ex) { Log("anticheat: 强制结束对局异常: " + ex.Message); }
+        }
+
+        /// <summary>局中反作弊触发：每局只执行一次，本地提示 + 结束本机游戏进程。</summary>
+        static void AcAbortMatch(string reason)
+        {
+            if (!AcIsActive()) return;
+            lock (acAbortGate)
+            {
+                if (acAbortTriggered) return;
+                acAbortTriggered = true;
+            }
+            Log("anticheat: 触发强制结束对局：" + reason);
+            string text = "⚠ 反作弊：检测到外挂特征，已强制结束本局（" + reason + "）";
+            object lobby = acCurrentLobby;
+            if (lobby != null)
+            {
+                PostUi(delegate()
+                {
+                    try { if (acCurrentLobby != null) Notice(acCurrentLobby, text, false); }
+                    catch { }
+                });
+            }
+            AcKillGameProcessesNow(reason);
+        }
+
+        /// <summary>房主向所有客机广播中止对局裁定，并带上涉事玩家，方便所有客户端记清是谁作弊。</summary>
+        static void AcBroadcastAbort(object lobby, string reason)
+        {
+            AcBroadcastAbort(lobby, reason, "", 0, null);
+        }
+
+        static void AcBroadcastAbort(object lobby, string reason, string culprit, int grade, List<string> flags)
+        {
+            try
+            {
+                if (lobby == null || !IsHostOf(lobby)) return;
+                List<string> lines = new List<string>();
+                lines.Add("ac=" + AntiCheatVersion);
+                lines.Add("result=abort");
+                lines.Add("reason=" + Clean(reason ?? ""));
+                if (!string.IsNullOrEmpty(culprit))
+                {
+                    lines.Add("culprit=" + Clean(culprit));
+                    lines.Add("culpritgrade=" + Math.Max(1, Math.Min(3, grade)));
+                    lines.Add("culpritflags=" + AcFlagCsv(flags));
+                }
+                string frame = CtrlFrame(AcVerdictKind, AcEncodeLines(lines));
+                SendCtrlToPeers(lobby, frame);
+                Log("anticheat: 已向客机广播中止对局：" + reason);
+            }
+            catch (Exception ex) { Log("anticheat: 广播中止对局失败: " + ex.Message); }
+        }
+
+        // ---- 局中：spawn 摘要与模块监控 ----
+
+        static void AcOnGameStart(string key)
+        {
+            AcRefreshSessionLock();
+            lock (acAbortGate) acAbortTriggered = false;
+            if (!AcIsActive()) return;
+            try
+            {
+                string logDir = string.IsNullOrEmpty(logPath) ? SafeGetGamePath() : Path.GetDirectoryName(logPath);
+                Thread t = new Thread(delegate() { AcWaitSpawnAndNotify(logDir); });
+                t.IsBackground = true;
+                t.Name = "MoAcSpawn";
+                t.Start();
+                AcEnsureModuleMonitor();
+            }
+            catch (Exception ex) { Log("anticheat: 启动监控失败: " + ex.Message); }
+        }
+
+        static void AcWaitSpawnAndNotify(string dir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir)) dir = SafeGetGamePath();
+                string path = Path.Combine(dir ?? "", "spawn.ini");
+                DateTime deadline = DateTime.Now.AddSeconds(15);
+                long lastLen = -1;
+                int stable = 0;
+
+                while (DateTime.Now < deadline)
+                {
+                    if (File.Exists(path))
+                    {
+                        long len = 0;
+                        try { len = new FileInfo(path).Length; } catch { }
+                        if (len > 0 && len == lastLen)
+                        {
+                            stable++;
+                            if (stable >= 2) break;
+                        }
+                        else stable = 0;
+                        lastLen = len;
+                    }
+                    Thread.Sleep(300);
+                }
+
+                if (!File.Exists(path))
+                {
+                    Log("anticheat: 未找到 spawn.ini（" + path + "），跳过 spawn 摘要");
+                    return;
+                }
+
+                string digest = AcSpawnDigestFromText(File.ReadAllText(path));
+                if (digest.Length == 0) return;
+
+                lock (acReportLock)
+                {
+                    acLocalSpawnDigest = digest;
+                    if (acLocalReport == null) acLocalReport = new AntiCheatReport();
+                    acLocalReport.Spawn = digest;
+                }
+                Log("anticheat: spawn 摘要=" + Short(digest) + " 文件=" + path);
+                AcSendHeartbeatNow();
+                AcWriteReportFile(null, "spawn");
+            }
+            catch (Exception ex) { Log("anticheat: spawn 摘要失败: " + ex.Message); }
+        }
+
+        static void AcSendHeartbeatNow()
+        {
+            try
+            {
+                int grade = 0;
+                string spawn = "";
+                string flagsCsv = "";
+                lock (acReportLock)
+                {
+                    if (acLocalReport != null)
+                    {
+                        grade = acLocalReport.Grade;
+                        flagsCsv = AcFlagCsv(acLocalReport.Flags);
+                    }
+                    spawn = acLocalSpawnDigest ?? "";
+                }
+
+                List<string> lines = new List<string>();
+                lines.Add("ac=" + AntiCheatVersion);
+                lines.Add("spawn=" + spawn);
+                lines.Add("grade=" + grade);
+                lines.Add("flags=" + flagsCsv);
+                lines.Add("nonce=" + (acNonce ?? ""));
+
+                string frame = CtrlFrame(AcHeartbeatKind, AcEncodeLines(lines));
+
+                if (isHost)
+                {
+                    IList list = PlayerList();
+                    foreach (object o in list)
+                    {
+                        LANPlayerInfo lp = o as LANPlayerInfo;
+                        if (lp == null || lp.TcpClient == null) continue;
+                        string n = Clean(lp.Name);
+                        if (n.Length == 0 || SameName(n, MyPlayerName())) continue;
+                        SendLocked(lp, frame);
+                    }
+                }
+                else if (hostClient != null)
+                {
+                    SendClientLocked(hostClient, hostEncoding, frame);
+                }
+                else
+                {
+                    object lobby = acCurrentLobby;
+                    if (lobby != null)
+                    {
+                        PostUi(delegate()
+                        {
+                            try { if (acCurrentLobby != null) SendCtrlToPeers(acCurrentLobby, frame); }
+                            catch { }
+                        });
+                    }
+                }
+
+                Log("anticheat: 已发送心跳 级别=" + grade + " spawn=" + Short(spawn));
+            }
+            catch (Exception ex) { Log("anticheat: 发送心跳失败: " + ex.Message); }
+        }
+
+        static void AcOnHeartbeat(object lobby, string from, string b64)
+        {
+            try
+            {
+                List<string> lines = AcDecodeLines(b64);
+                string spawn = AcGet(lines, "spawn");
+                int grade;
+                int.TryParse(AcGet(lines, "grade"), out grade);
+                List<string> flags = AcParseFlagCsv(AcGet(lines, "flags"));
+                string who = Clean(from);
+
+                string playerName = who.Length == 0 ? "未知玩家" : who;
+
+                if (IsHostOf(lobby))
+                {
+                    string hostName = AcSelfPlayerName(null);
+                    AntiCheatPeer p;
+                    lock (acPeers)
+                    {
+                        acPeers.TryGetValue(who, out p);
+                        if (p == null) { p = new AntiCheatPeer(); p.Name = who; acPeers[who] = p; }
+                    }
+                    if (spawn.Length > 0) p.Spawn = spawn;
+                    if (grade > p.Grade) p.Grade = grade;
+                    if (flags.Count > 0) p.Flags = flags;
+
+                    string hostSpawn = acLocalSpawnDigest;
+                    if (spawn.Length > 0 && hostSpawn.Length > 0
+                        && !string.Equals(spawn, hostSpawn, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AcRecordPlayer(playerName, 1, new List<string> { "spawn_mismatch" }, "warn", "ingame", hostName);
+                        string key = "spawn|" + who + "|" + spawn;
+                        bool first;
+                        lock (acNotified) first = acNotified.Add(key);
+                        if (first)
+                        {
+                            string msg = "⚠ 反作弊提示：" + (who.Length == 0 ? "对方" : who)
+                                       + " 的 spawn 配置摘要与房主不一致（可能改过开局设置）";
+                            Notice(lobby, msg, false);
+                            SendChat(lobby, msg);
+                            Log("anticheat: " + msg);
+                        }
+                    }
+
+                    if (grade >= 1)
+                    {
+                        string action = grade >= 2 ? "aborted" : "warn";
+                        AcRecordPlayer(playerName, grade, flags, action, "ingame", hostName);
+                    }
+
+                    if (grade >= 2)
+                    {
+                        string key = "hb|" + who + "|" + grade + "|" + AcFlagCsv(flags);
+                        bool first;
+                        lock (acNotified) first = acNotified.Add(key);
+                        if (first)
+                        {
+                            string msg = "⚠ 反作弊提示：" + (who.Length == 0 ? "对方" : who)
+                                       + " 局中自检级别=" + grade + "：" + AcFlagsText(flags);
+                            Notice(lobby, msg, grade < 3);
+                            SendChat(lobby, msg);
+                            Log("anticheat: " + msg);
+                        }
+                        AcBroadcastAbort(lobby, (who.Length == 0 ? "对方" : who) + " 检测到作弊特征（级别 " + grade + "）",
+                            playerName, grade, flags);
+                        AcAbortMatch((who.Length == 0 ? "对方" : who) + " 局中检测到外挂特征（级别 " + grade + "）");
+                    }
+                    AcWriteReportFile(lobby, "heartbeat");
+                }
+                else
+                {
+                    if (spawn.Length > 0 && acLocalSpawnDigest.Length > 0
+                        && !string.Equals(spawn, acLocalSpawnDigest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AcRecordPlayer(playerName, 1, new List<string> { "spawn_mismatch" }, "warn", "ingame", playerName);
+                        string key = "hostspawn|" + spawn;
+                        bool first;
+                        lock (acNotified) first = acNotified.Add(key);
+                        if (first)
+                        {
+                            string msg = "⚠ 反作弊提示：房主的 spawn 配置摘要与本机不一致（可能房主改过开局设置）";
+                            Notice(lobby, msg, false);
+                            Log("anticheat: " + msg);
+                        }
+                    }
+                    if (grade >= 1)
+                    {
+                        string action = grade >= 2 ? "aborted" : "warn";
+                        AcRecordPlayer(playerName, grade, flags, action, "ingame", playerName);
+                    }
+                    if (grade >= 2)
+                    {
+                        string key = "hosthb|" + grade + "|" + AcFlagCsv(flags);
+                        bool first;
+                        lock (acNotified) first = acNotified.Add(key);
+                        if (first)
+                        {
+                            string msg = "⚠ 反作弊提示：房主环境自检级别=" + grade + "：" + AcFlagsText(flags);
+                            Notice(lobby, msg, false);
+                            Log("anticheat: " + msg);
+                            AcAbortMatch("房主局中检测到外挂特征（级别 " + grade + "）");
+                        }
+                    }
+                    AcWriteReportFile(lobby, "hostheartbeat");
+                }
+            }
+            catch (Exception ex) { Log("anticheat: 处理心跳失败: " + ex.Message); }
+        }
+
+        static void AcEnsureModuleMonitor()
+        {
+            lock (acMonitorGate)
+            {
+                if (acMonitorStarted) return;
+                acMonitorStarted = true;
+            }
+            try
+            {
+                Thread t = new Thread(delegate() { AcMonitorLoop(); });
+                t.IsBackground = true;
+                t.Name = "MoAcMonitor";
+                t.Start();
+            }
+            catch { lock (acMonitorGate) acMonitorStarted = false; }
+        }
+
+        static void AcMonitorLoop()
+        {
+            int idle = 0;
+            int envEvery = 0;
+            int memEvery = 0;
+            while (true)
+            {
+                Thread.Sleep(3000);
+                try
+                {
+                    if (!AcIsActive()) continue;
+
+                    Process[] ps = Process.GetProcessesByName("gamemd");
+                    if (ps == null || ps.Length == 0)
+                    {
+                        lock (acMemGate) if (acMemStates.Count > 0) acMemStates.Clear();
+                        idle++;
+                        if (idle > 200)
+                        {
+                            lock (acMonitorGate) acMonitorStarted = false;
+                            return;
+                        }
+                        continue;
+                    }
+                    idle = 0;
+
+                    // 游戏刚启动时先不扫：MO 加载本身就很慢，别在加载期叠加扫描开销
+                    double ageSec;
+                    try { ageSec = (DateTime.Now - ps[0].StartTime).TotalSeconds; }
+                    catch { ageSec = 999; }
+                    bool ready = ageSec >= 12;
+
+                    envEvery++;
+                    memEvery++;
+                    bool doEnv = ready && envEvery >= 2;   // 约每 6 秒重扫一次环境
+                    if (doEnv) envEvery = 0;
+                    bool doMem = ready && memEvery >= 3;   // 约每 9 秒比对一次内存
+                    if (doMem) memEvery = 0;
+
+                    List<string> flags = new List<string>();
+                    List<string> details = new List<string>();
+                    for (int i = 0; i < ps.Length; i++)
+                    {
+                        try
+                        {
+                            if (ready) AcScanProcessModules(ps[i], flags, details);
+                            if (doMem) AcProcessMemoryMonitor(ps[i], flags, details);
+                        }
+                        catch { }
+                        finally { try { ps[i].Dispose(); } catch { } }
+                    }
+
+                    // 进游戏之后才打开的修改器进程 / 工具窗口 / 监听端口 / 后放进游戏目录的文件
+                    if (doEnv)
+                    {
+                        try
+                        {
+                            AcEnvScan env = AcScanEnvironmentAt(SafeGetGamePath());
+                            if (env != null && env.Flags != null)
+                            {
+                                for (int i = 0; i < env.Flags.Count; i++)
+                                {
+                                    flags.Add(env.Flags[i]);
+                                    details.Add("env=" + env.Flags[i]);
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    bool changed = false;
+                    List<string> fresh = new List<string>();
+                    lock (acRuntimeFlags)
+                    {
+                        for (int i = 0; i < flags.Count; i++)
+                        {
+                            if (acRuntimeFlags.Add(flags[i]))
+                            {
+                                changed = true;
+                                fresh.Add(flags[i]);
+                            }
+                        }
+                    }
+
+                    if (changed)
+                    {
+                        int grade = AcGradeOf(new List<string>(acRuntimeFlags));
+                        Log("anticheat: 局中扫描发现新信号: " + AcFlagCsv(fresh) + " | " + string.Join("; ", details.ToArray()));
+                        lock (acReportLock)
+                        {
+                            if (acLocalReport == null) acLocalReport = new AntiCheatReport();
+                            for (int i = 0; i < flags.Count; i++) AcAddFlag(acLocalReport.Flags, flags[i]);
+                            for (int i = 0; i < details.Count; i++)
+                                if (!acLocalReport.Details.Contains(details[i])) acLocalReport.Details.Add(details[i]);
+                            acLocalReport.Grade = AcGradeOf(acLocalReport.Flags);
+                            grade = acLocalReport.Grade;
+                        }
+                        string selfName = AcSelfPlayerName(null);
+                        AcRecordPlayer(selfName, grade, fresh,
+                            grade >= 2 ? "aborted" : "warn", "ingame", selfName);
+                        string noticeText = "⚠ 反作弊提示：游戏运行期间检测到新的外挂特征（级别 " + grade + "）：" + AcFlagsText(fresh);
+                        Log("anticheat: " + noticeText);
+                        object lobby = acCurrentLobby;
+                        if (lobby != null)
+                        {
+                            PostUi(delegate()
+                            {
+                                try { if (acCurrentLobby != null) Notice(acCurrentLobby, noticeText, false); }
+                                catch { }
+                            });
+                        }
+                        AcSendHeartbeatNow();
+                        AcWriteReportFile(null, "module");
+                        if (grade >= 2)
+                            AcAbortMatch("本机局中检测到外挂特征（级别 " + grade + "）：" + AcFlagsText(fresh));
+                    }
+                }
+                catch (Exception ex) { Log("anticheat: 模块监控异常: " + ex.Message); }
+            }
+        }
+
+        static bool AcModuleNameSuspicious(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            if (n.Length == 0) return false;
+            if (n == "ra2_trainer_backend.dll" || n.StartsWith("ra2_trainer")) return true;
+            if (n.Contains("trainer") || n.Contains("cheatengine") || n.Contains("cheat_") || n.Contains("cheat.dll")) return true;
+            if (n.Contains("inject") && n.EndsWith(".dll")) return true;
+            return false;
+        }
+
+        static void AcScanProcessModules(Process p, List<string> flags, List<string> details)
+        {
+            try
+            {
+                string winDir = Path.GetDirectoryName(Environment.SystemDirectory) ?? "";
+                string gameRoot = SafeGetGamePath();
+                ProcessModuleCollection mods = p.Modules;
+                if (mods == null) return;
+
+                for (int i = 0; i < mods.Count; i++)
+                {
+                    ProcessModule m = mods[i];
+                    string name = "";
+                    string file = "";
+                    try
+                    {
+                        name = (m.ModuleName ?? "").ToLowerInvariant();
+                        file = m.FileName ?? "";
+                    }
+                    catch { continue; }
+                    if (name.Length == 0) continue;
+
+                    bool underWin = file.Length > 0 && winDir.Length > 0 && file.StartsWith(winDir, StringComparison.OrdinalIgnoreCase);
+                    if (underWin) continue;
+                    bool underGame = file.Length > 0 && gameRoot.Length > 0 && file.StartsWith(gameRoot, StringComparison.OrdinalIgnoreCase);
+
+                    if (AcModuleNameSuspicious(name))
+                    {
+                        AcAddFlag(flags, "module:" + name);
+                        details.Add("module=" + name + " path=" + file);
+                        continue;
+                    }
+                    if (name == "wsock32.dll")
+                    {
+                        AcAddFlag(flags, "wsock32_proxy");
+                        details.Add("module=wsock32.dll path=" + file);
+                        continue;
+                    }
+                    if (!underGame && file.Length > 0)
+                    {
+                        string lower = file.ToLowerInvariant();
+                        if (lower.Contains("\\temp\\") || lower.Contains("\\appdata\\")
+                            || lower.Contains("\\downloads\\") || lower.Contains("\\desktop\\"))
+                        {
+                            AcAddFlag(flags, "module:outside:" + name);
+                            details.Add("module=" + name + " path=" + file);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                WarnOnce("acmod", "", "anticheat: 无法读取 gamemd 模块（可能权限不足）: " + ex.Message);
+            }
+        }
+
+        static void AcWriteReportFile(object lobby, string stage)
+        {
+            if (!AcIsActive()) return;
+            try
+            {
+                string root = SafeGetGamePath();
+                if (string.IsNullOrEmpty(root))
+                {
+                    try { root = Path.GetDirectoryName(typeof(Relay).Assembly.Location); } catch { }
+                }
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return;
+
+                AntiCheatReport r;
+                string spawn;
+                lock (acReportLock)
+                {
+                    r = acLocalReport;
+                    spawn = acLocalSpawnDigest;
+                }
+
+                StringBuilder sb = new StringBuilder();
+                sb.Append("{\n");
+                sb.Append("  \"acVersion\": \"").Append(AntiCheatVersion).Append("\",\n");
+                sb.Append("  \"patchVersion\": \"").Append(AcJsonEscape(Version)).Append("\",\n");
+                sb.Append("  \"time\": \"").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append("\",\n");
+                sb.Append("  \"stage\": \"").Append(AcJsonEscape(stage ?? "")).Append("\",\n");
+                sb.Append("  \"isHost\": ").Append(AcIsHostLobby(lobby) ? "true" : "false").Append(",\n");
+                sb.Append("  \"grade\": ").Append(r != null ? r.Grade : AcGradeOf(new List<string>(acRuntimeFlags))).Append(",\n");
+                sb.Append("  \"flags\": [");
+                if (r != null)
+                {
+                    for (int i = 0; i < r.Flags.Count; i++)
+                    {
+                        if (i > 0) sb.Append(", ");
+                        sb.Append('"').Append(AcJsonEscape(r.Flags[i])).Append('"');
+                    }
+                }
+                sb.Append("],\n");
+                sb.Append("  \"session\": \"").Append(AcJsonEscape(r != null ? r.SessionState : "legacy")).Append("\",\n");
+                sb.Append("  \"manifest\": \"").Append(AcJsonEscape(r != null ? r.Manifest : "")).Append("\",\n");
+                sb.Append("  \"mapSha\": \"").Append(AcJsonEscape(r != null ? r.MapSha : "")).Append("\",\n");
+                sb.Append("  \"spawn\": \"").Append(AcJsonEscape(!string.IsNullOrEmpty(spawn) ? spawn : (r != null ? r.Spawn : ""))).Append("\"\n");
+                sb.Append("}\n");
+
+                lock (acReportLock) File.WriteAllText(Path.Combine(root, AcReportFileName), sb.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception ex) { Log("anticheat: 写报告失败: " + ex.Message); }
+        }
+
+        static bool AcIsHostLobby(object lobby)
+        {
+            if (lobby != null)
+            {
+                try { return IsHostOf(lobby); }
+                catch { }
+            }
+            return isHost;
+        }
+
+        static string AcJsonEscape(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            StringBuilder sb = new StringBuilder(s.Length + 8);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '\\' || c == '"') { sb.Append('\\'); sb.Append(c); }
+                else if (c == '\n') sb.Append("\\n");
+                else if (c == '\r') sb.Append("\\r");
+                else if (c == '\t') sb.Append("\\t");
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        static void AcShareStatus(object lobby)
+        {
+            try
+            {
+                AntiCheatReport r = AcBuildLocalReport(lobby, IsHostOf(lobby));
+                string text = "本机反作弊状态：级别=" + r.Grade + "；标志=" + AcFlagsText(r.Flags)
+                            + "；会话=" + r.SessionState + "；清单=" + Short(r.Manifest)
+                            + "；地图=" + Short(r.MapSha) + "；spawn=" + Short(r.Spawn);
+                Notice(lobby, text, r.Grade == 0);
+                Log("anticheat: " + text + " | " + string.Join("; ", r.Details.ToArray()));
+            }
+            catch (Exception ex) { Notice(lobby, "反作弊状态获取失败: " + ex.Message, false); }
+        }
+
         // ---- 开赛前检查：HMOL 版本 + 当前实例已装包 ----
 
         const string PreflightRequestKind = "PREQ";
@@ -3013,7 +5191,9 @@ namespace MoLanRelay
             try
             {
                 if (lobby == null) return false;
-                if (!preflightCheckEnabled) return false;   // 设置里关掉了开赛前检查：直接放行
+                AcRefreshSessionLock();
+                // 开赛前检查关掉且反作弊也没开：直接放行；反作弊开启时即使其它开关关着也要校验
+                if (!preflightCheckEnabled && !AcIsActive()) return false;
                 if (preflightResuming) return false;        // 我们自己审批后重新广播，别再拦
                 if (preflightDialogOpen) return true;       // 已经在问用户，别重复广播
                 if (!IsHostOf(lobby)) return false;         // 客机不发起 LAUNCH
@@ -3022,7 +5202,8 @@ namespace MoLanRelay
                 if (preflightLobby != null && ReferenceEquals(preflightLobby, lobby)
                     && DateTime.Now < preflightDeadline) return true;
 
-                if (ConnectedPeerCount(lobby) < 1) return false;
+                // 没有其它玩家（单机/LAN 大厅单人开局）：开了反作弊也要走一轮，至少能拦住本机外挂
+                if (ConnectedPeerCount(lobby) < 1 && !AcIsActive()) return false;
 
                 lock (preflightPeers) preflightPeers.Clear();
 
@@ -3031,7 +5212,8 @@ namespace MoLanRelay
                 preflightLastTick = DateTime.Now;
                 preflightReAsked = false;
                 SendPreflightRequest(lobby);
-                Notice(lobby, "正在核对双方 HMOL 版本与已安装包（3 秒）…", true);
+                try { AcBeginRound(lobby); } catch (Exception ex) { Log("anticheat: 开始校验失败: " + ex.Message); }
+                Notice(lobby, "正在核对双方 HMOL 版本、已安装包与反作弊环境（3 秒）…", true);
                 Log("preflight: 房主开始 3 秒检查（LAUNCH 广播已扣住）");
                 return true;
             }
@@ -3052,9 +5234,18 @@ namespace MoLanRelay
             try
             {
                 if (preflightResuming || lobby == null) return false;
+                AcRefreshSessionLock();
                 if (preflightDialogOpen) return true;
                 if (preflightLobby != null && ReferenceEquals(preflightLobby, lobby)
                     && DateTime.Now < preflightDeadline) return true;
+
+                // 客机：房主自身环境未通过反作弊校验 → 本机拒绝启动
+                if (AcIsActive() && !IsHostOf(lobby) && acHostBlocked)
+                {
+                    Notice(lobby, "房主的反作弊校验未通过，已阻止本机启动游戏", false);
+                    Log("anticheat: 房主校验未通过，已拦截客机启动");
+                    return true;
+                }
 
                 // 客机：本地没有房主选中的地图就别开始。
                 // 客户端 WriteSpawnIni 的第一句就是 Map.IsCoop()（上游没判空），
@@ -3088,9 +5279,9 @@ namespace MoLanRelay
                 if (launchHooked) return false;             // 已经由 HostLaunchGame 卡过，这里直接放行
 
                 // ---- 兜底路径（老 exe / 钩子没挂上）----
-                if (!preflightCheckEnabled) return false;
+                if (!preflightCheckEnabled && !AcIsActive()) return false;
                 if (!IsHostOf(lobby)) return false;
-                if (ConnectedPeerCount(lobby) < 1) return false;
+                if (ConnectedPeerCount(lobby) < 1 && !AcIsActive()) return false;
 
                 lock (preflightPeers) preflightPeers.Clear();
 
@@ -3099,7 +5290,8 @@ namespace MoLanRelay
                 preflightLastTick = DateTime.Now;
                 preflightReAsked = false;
                 SendPreflightRequest(lobby);
-                Notice(lobby, "正在核对双方 HMOL 版本与已安装包（3 秒）…", true);
+                try { AcBeginRound(lobby); } catch (Exception ex) { Log("anticheat: 开始校验失败: " + ex.Message); }
+                Notice(lobby, "正在核对双方 HMOL 版本、已安装包与反作弊环境（3 秒）…", true);
                 Log("preflight: 房主开始 3 秒检查（兜底：走的是 StartGame 钩子）");
                 return true;
             }
@@ -3200,8 +5392,8 @@ namespace MoLanRelay
             object target = preflightLobby;
             if (target == null || !ReferenceEquals(target, lobby)) return;
 
-            // 设置里关掉了开赛前检查（可能是 3 秒等待中被关掉）：丢掉这一轮，别再自己开局
-            if (!preflightCheckEnabled)
+            // 设置里关掉了开赛前检查（且反作弊也没开）：丢掉这一轮，别再自己开局
+            if (!preflightCheckEnabled && !AcIsActive())
             {
                 preflightLobby = null;
                 preflightDeadline = DateTime.MinValue;
@@ -3250,6 +5442,28 @@ namespace MoLanRelay
             bool needsConfirm, passed;
             string dialogText;
             string summary = BuildPreflightSummary(target, out needsConfirm, out passed, out dialogText);
+
+            // 反作弊 3 级：自动移出确认作弊的玩家（必须在汇总前后都可；这里在汇总后执行并把结果并入提示）
+            string kickNote = "";
+            try { kickNote = AcPerformPendingKicks(target); } catch (Exception ex) { Log("anticheat: 执行踢出失败: " + ex.Message); }
+            if (kickNote.Length > 0)
+            {
+                summary = summary.Length > 0 ? summary + "；" + kickNote : kickNote;
+                passed = false;
+            }
+
+            try { AcBroadcastVerdict(target); } catch { }
+
+            // 反作弊开启且检测到作弊/环境未通过：直接拦截开局，不再给「仍要开始」的选择
+            if (acLastHardBlock)
+            {
+                string blockSummary = "已拦截启动：" + (summary.Length > 0 ? summary : "反作弊校验未通过");
+                Notice(target, blockSummary, false);
+                SendChat(target, blockSummary);
+                UnlockRoom(target);
+                Log("preflight: 反作弊校验未通过，已拦截启动（不允许强行开始）");
+                return;
+            }
 
             if (summary.Length > 0)
             {
@@ -3643,21 +5857,18 @@ namespace MoLanRelay
             dialogText = "";
 
             PreflightInfo mine = ReadLocalPreflightInfo();
-            if (!mine.HasInfo)
-            {
-                // 完全没法核对 —— 不替用户做主，交给确认框
-                needsConfirm = true;
-                dialogText = "本机没有 HMOL 会话信息，无法核对。仍然开始?";
-                return "未检测到 HMOL 会话信息（不是从 HMOL 启动），无法核对 HMOL 版本与已安装包";
-            }
-
             string me = Clean(MyPlayerName());
             List<string> issues = new List<string>();
             int checkedCount = 0;
+            bool noSession = !mine.HasInfo;
 
             IList players = GetMember(lobby, "Players") as IList;
-            if (players == null) return "";   // 拿不到玩家表：技术异常，别因此拦人
 
+            if (noSession)
+            {
+                issues.Add("未检测到 HMOL 会话信息（不是从 HMOL 启动），无法核对 HMOL 版本与已安装包");
+            }
+            else if (players != null)
             foreach (object o in players)
             {
                 LANPlayerInfo lp = o as LANPlayerInfo;
@@ -3702,19 +5913,49 @@ namespace MoLanRelay
                 }
             }
 
+            // 反作弊评估（P1/P2）：把结果并入上面的 HMOL 检查结果
+            List<string> acBlock = new List<string>();
+            List<string> acWarn = new List<string>();
+            string acExtra = "";
+            int acGrade = 0;
+            try { acGrade = AcEvaluateHost(lobby, acBlock, acWarn, out acExtra); }
+            catch (Exception ex) { Log("anticheat: 汇总失败: " + ex.Message); }
+            for (int i = 0; i < acBlock.Count; i++) issues.Add(acBlock[i]);
+
+            if (noSession && acBlock.Count == 0)
+            {
+                // 完全没法核对 —— 不替用户做主，交给确认框
+                needsConfirm = true;
+                dialogText = "本机没有 HMOL 会话信息，无法核对。仍然开始?";
+                return "未检测到 HMOL 会话信息（不是从 HMOL 启动），无法核对 HMOL 版本与已安装包";
+            }
+
+            if (!noSession && players == null && acBlock.Count == 0) return "";   // 拿不到玩家表：技术异常，别因此拦人
+
             if (issues.Count == 0)
             {
                 passed = true;
-                return "检查通过：双方 HMOL 版本与已安装包一致（已核对 " + checkedCount + " 人）";
+                StringBuilder ok = new StringBuilder("检查通过：双方 HMOL 版本与已安装包一致（已核对 " + checkedCount + " 人）");
+                if (acWarn.Count > 0 || acExtra.Length > 0 || acGrade >= 3)
+                {
+                    ok.Append("；反作弊提示：");
+                    List<string> notes = new List<string>();
+                    notes.AddRange(acWarn);
+                    if (acExtra.Length > 0) notes.Add(acExtra);
+                    ok.Append(string.Join("；", notes.ToArray()));
+                }
+                return ok.Length > 900 ? ok.ToString(0, 900) : ok.ToString();
             }
 
             // 客户端消息框只有一行、宽度固定，长文本会被直接切掉（"字体显示不全"）。
             // 所以弹窗只放一句短话，完整差异走聊天区（那里能换行、能滚动）。
             needsConfirm = true;
-            dialogText = "检查到 " + issues.Count + " 项不一致，详见聊天区。仍然开始?";
-            StringBuilder all = new StringBuilder("联机前检查发现不一致：");
+            dialogText = "检查到 " + issues.Count + " 项不一致/风险，详见聊天区。仍然开始?";
+            StringBuilder all = new StringBuilder("联机前检查发现问题：");
             all.Append(string.Join("；", issues.ToArray()));
-            if (all.Length > 700) all.Length = 700;
+            if (acWarn.Count > 0) all.Append("；提示：").Append(string.Join("；", acWarn.ToArray()));
+            if (acExtra.Length > 0) all.Append("；").Append(acExtra);
+            if (all.Length > 900) all.Length = 900;
             return all.ToString();
         }
 
@@ -3954,6 +6195,33 @@ namespace MoLanRelay
                 if (kind == PongKind)
                 {
                     if (!mine) OnPong(from, b64);
+                    return;
+                }
+
+                // ---- 反作弊协议帧（P1/P2）：不进入普通转发分支 ----
+                if (kind == AcHelloKind)
+                {
+                    if (!mine) AcOnHello(lobby, from, b64);
+                    return;
+                }
+                if (kind == AcRequestKind)
+                {
+                    if (!mine && !IsHostOf(lobby)) AcOnRequest(lobby, from, b64);
+                    return;
+                }
+                if (kind == AcResponseKind)
+                {
+                    if (!mine && IsHostOf(lobby)) AcOnResponse(lobby, from, b64);
+                    return;
+                }
+                if (kind == AcHeartbeatKind)
+                {
+                    if (!mine) AcOnHeartbeat(lobby, from, b64);
+                    return;
+                }
+                if (kind == AcVerdictKind)
+                {
+                    if (!mine) AcOnVerdict(lobby, from, b64);
                     return;
                 }
 
@@ -8201,10 +10469,15 @@ namespace MoLanRelay
                     PushMapsByIndex(lobby, arg);
                     return true;
                 }
+                if (string.Equals(cmd, "/ac", StringComparison.OrdinalIgnoreCase))
+                {
+                    AcShareStatus(lobby);
+                    return true;
+                }
                 if (string.Equals(cmd, "/help", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(cmd, "/?", StringComparison.OrdinalIgnoreCase))
                 {
-                    Notice(lobby, "命令：/diag 诊断包　/sync 同步当前地图　/maps 列地图库　/push 1,3,5 批量推送", true);
+                    Notice(lobby, "命令：/diag 诊断包　/ac 查看本机反作弊状态　/sync 同步当前地图　/maps 列地图库　/push 1,3,5 批量推送", true);
                     Notice(lobby, "　　　/w 玩家 内容 私聊　/r 内容 回复私聊　/me 动作 表情动作　/room 复制房间信息", true);
                     Notice(lobby, "　　　/q 预设快捷语（/q 序号 发送）　/motd 房间公告（房主）", true);
                     Notice(lobby, "小游戏：/dice [面数] 骰子　/coin 硬币　/rps 石头|剪刀|布　/8ball 问题", true);

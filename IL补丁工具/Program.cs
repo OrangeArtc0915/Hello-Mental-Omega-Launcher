@@ -1264,7 +1264,8 @@ class Program
             wins.Insert(portValStart + 2, Instruction.Create(OpCodes.Add));
             Console.WriteLine("  WriteSpawnIni: [OtherN] Port → 12340 + 序号（局部 V" + seqLoc.Index + "）");
 
-            // (c) 在 [OtherN] 循环里拉起中继（DLL 侧对同一局重复调用会直接返回）
+            // (c) 无论有没有其他玩家都要拉起中继（开局时 DLL 侧会启动局中反作弊监控）。
+            //     之前插在 [OtherN] 循环里，单人 / 局域网单人开局循环不执行 → 监控根本没启动。
             var startSeq = new System.Collections.Generic.List<Instruction>();
             startSeq.Add(Instruction.Create(OpCodes.Ldarg_0));
             startSeq.Add(Instruction.Create(OpCodes.Ldfld, playersF));
@@ -1273,7 +1274,7 @@ class Program
             startSeq.Add(Instruction.Create(OpCodes.Ldstr, "MoLanRelay.log"));
             startSeq.Add(Instruction.Create(OpCodes.Call, concat2));
             startSeq.Add(Instruction.Create(OpCodes.Call, relayStart));
-            int insAt = ipIdx - 1;              // 插在 "Ip" 那行之前（必在循环体内、直线代码）
+            int insAt = 0;                      // 方法最开头：不依赖 [OtherN] 循环
             for (int k = 0; k < startSeq.Count; k++) wins.Insert(insAt + k, startSeq[k]);
             if (wsi.Body.MaxStack < 16) wsi.Body.MaxStack = 16;
             Console.WriteLine("  WriteSpawnIni: 已插入 Relay.Start（" + startSeq.Count + " 条）");
