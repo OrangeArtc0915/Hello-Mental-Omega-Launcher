@@ -48,7 +48,7 @@ namespace MoLanRelay
         // 每次改动都改这个号：日志开头的 "MoLanRelay vX" 就是它。
         // 三台机器版本不一致会导致"有的能收不能发"这类诡异现象，先看这个号。
         // 语义化版本 vX.Y.Z，主菜单右下角显示的也是它。
-        public const string Version = "0.19.3";
+        public const string Version = "0.19.4";
         const int MaxPeers = 8;
 
         class Peer
@@ -7863,6 +7863,8 @@ namespace MoLanRelay
         static object banButton, banButtonLobby;
         static DateTime lastBanBtnCheck = DateTime.MinValue;
         static int banMapNameOrigX = int.MinValue;
+        static string banMapNameFull = "";
+        static string banMapNameShown = "";
 
         static object banPanel, banList, banTitle, banHint, banStatus, banPanelLobby;
         static object banBtn1, banBtn2, banBtn3, banBtnSetupCancel;
@@ -8035,6 +8037,8 @@ namespace MoLanRelay
             banButtonLobby = lobby;
             lastBanBtnCheck = DateTime.MinValue;
             banMapNameOrigX = int.MinValue;
+            banMapNameFull = "";
+            banMapNameShown = "";
             Array.Clear(banAppliedSubs, 0, banAppliedSubs.Length);
         }
 
@@ -9272,21 +9276,135 @@ namespace MoLanRelay
                     SetMember(banButton, "Width", w);
                     SetMember(banButton, "Height", h);
                 }
-                try
-                {
-                    object lblMapName = GetMember(lobby, "lblMapName");
-                    if (lblMapName != null)
-                    {
-                        int curX = GetInt(lblMapName, "X", -1);
-                        if (banMapNameOrigX == int.MinValue && curX >= 0) banMapNameOrigX = curX;
-                        int wantX = x + w + 8;
-                        if (banMapNameOrigX > wantX) wantX = banMapNameOrigX;
-                        if (curX != wantX) SetMember(lblMapName, "X", wantX);
-                    }
-                }
-                catch { }
+                BanLayoutMapLabels(lobby, x + w);
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 底部标签重排：ban 按钮占了「锁定房间」右边的位置后，把地图名放到按钮右侧，
+        /// 再按实际文字宽度依次排开「游戏模式」「地图大小」；地图名太长会被截断到可用宽度，
+        /// 避免和右边的标签重叠，也不压住「退出游戏」按钮。
+        /// </summary>
+        static void BanLayoutMapLabels(object lobby, int banRight)
+        {
+            if (lobby == null) return;
+            try
+            {
+                object lblMapName = GetMember(lobby, "lblMapName");
+                object lblGameMode = GetMember(lobby, "lblGameMode");
+                object lblMapSize = GetMember(lobby, "lblMapSize");
+                if (lblMapName == null) return;
+
+                int origNameX = GetInt(lblMapName, "X", -1);
+                if (origNameX < 0) return;
+                if (banMapNameOrigX == int.MinValue) banMapNameOrigX = origNameX;
+
+                int startX = Math.Max(banMapNameOrigX, banRight + 8);
+                object leaveBtn = GetMember(lobby, "btnLeaveGame");
+                int leaveX = leaveBtn == null ? 0 : GetInt(leaveBtn, "X", 0);
+                int limit = leaveX > 0 ? leaveX - 10 : 1045;
+
+                int gap = 24;
+                int modeW = lblGameMode == null ? 0 : Math.Max(0, GetInt(lblGameMode, "Width", 0));
+                int sizeW = lblMapSize == null ? 0 : Math.Max(0, GetInt(lblMapSize, "Width", 0));
+
+                string curText = Convert.ToString(GetMember(lblMapName, "Text") ?? "");
+                if (!string.Equals(curText, banMapNameShown, StringComparison.Ordinal))
+                {
+                    // 客户端换了地图/文字：记录完整文本，清掉之前的截断状态
+                    banMapNameFull = curText;
+                    banMapNameShown = curText;
+                }
+
+                int overhead = modeW + sizeW + gap * ((lblGameMode == null ? 0 : 1) + (lblMapSize == null ? 0 : 1));
+                int maxNameW = limit - startX - overhead;
+                if (maxNameW < 60) maxNameW = 60;
+
+                string wantText = banMapNameFull;
+                int fontIndex = GetInt(lblMapName, "FontIndex", 0);
+                if (maxNameW > 0 && GetTextWidth(banMapNameFull, lblMapName) > maxNameW)
+                {
+                    wantText = BanLimitText(banMapNameFull, fontIndex, maxNameW);
+                    if (string.IsNullOrEmpty(wantText)) wantText = banMapNameFull;
+                }
+                if (!string.Equals(curText, wantText, StringComparison.Ordinal))
+                {
+                    SetMember(lblMapName, "Text", wantText);
+                    banMapNameShown = wantText;
+                }
+
+                int nameW = Math.Max(0, GetInt(lblMapName, "Width", 0));
+                int xName = startX;
+                int xMode = xName + nameW + gap;
+                int xSize = xMode + modeW + gap;
+
+                if (GetInt(lblMapName, "X", -1) != xName || GetInt(lblMapName, "Y", -1) < 0)
+                    SetMember(lblMapName, "X", xName);
+                if (lblGameMode != null)
+                {
+                    if (GetInt(lblGameMode, "X", -1) != xMode)
+                        SetMember(lblGameMode, "X", xMode);
+                }
+                if (lblMapSize != null)
+                {
+                    if (GetInt(lblMapSize, "X", -1) != xSize)
+                        SetMember(lblMapSize, "X", xSize);
+                }
+            }
+            catch { }
+        }
+
+        static int GetTextWidth(string text, object label)
+        {
+            try
+            {
+                int fontIndex = GetInt(label, "FontIndex", 0);
+                Type rt = FindType("Rampastring.XNAUI.Renderer");
+                if (rt != null)
+                {
+                    MethodInfo measure = rt.GetMethod("MeasureString", BindingFlags.Public | BindingFlags.Static,
+                        null, new Type[] { typeof(string), typeof(int) }, null);
+                    if (measure != null)
+                    {
+                        object v = measure.Invoke(null, new object[] { text ?? "", fontIndex });
+                        if (v != null)
+                        {
+                            float wx = GetVectorX(v);
+                            if (wx > 0f) return (int)Math.Ceiling(wx);
+                        }
+                    }
+                }
+            }
+            catch { }
+            return GetInt(label, "Width", 0);
+        }
+
+        static float GetVectorX(object vector)
+        {
+            try
+            {
+                object v = GetMember(vector, "X");
+                if (v != null) return Convert.ToSingle(v);
+            }
+            catch { }
+            return 0f;
+        }
+
+        static string BanLimitText(string text, int fontIndex, int maxWidth)
+        {
+            try
+            {
+                Type rt = FindType("Rampastring.XNAUI.Renderer");
+                if (rt != null)
+                {
+                    MethodInfo mi = rt.GetMethod("GetStringWithLimitedWidth", BindingFlags.Public | BindingFlags.Static,
+                        null, new Type[] { typeof(string), typeof(int), typeof(int) }, null);
+                    if (mi != null) return Convert.ToString(mi.Invoke(null, new object[] { text, fontIndex, maxWidth }));
+                }
+            }
+            catch { }
+            return text;
         }
 
         static void BanButtonTick(object lobby)
