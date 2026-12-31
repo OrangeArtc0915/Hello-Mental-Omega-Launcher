@@ -1,10 +1,10 @@
 {
-  "generated": "2026-12-31",
+  "generated": "2027-01-01",
   "artifacts": [
     {
       "name": "components-extra.zip",
-      "size": 1528942,
-      "sha256": "b02a1ff0897f493d5d246c803f3b6c6a90bf7fa6f0517ca550f239c1e084287b"
+      "size": 1523975,
+      "sha256": "920c2f1a28c1435487b294a7d32d4b80fecaf54149bb8b8a2d82325b6d232f34"
     }
   ]
 }
