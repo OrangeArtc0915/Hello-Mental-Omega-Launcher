@@ -348,7 +348,7 @@
                                TextWrapping="Wrap"
                                Text="{loc:T '现在就能启动游戏了。但下面这两件事先做掉，后面会省很多麻烦。'}" />
 
-                    <!-- ① 备份原版游戏 -->
+                    <!-- ① 备份原版 -->
                     <Border Margin="0,16,0,0"
                             Padding="14,12"
                             Background="{DynamicResource Surface.Sunken}"
@@ -359,7 +359,7 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontSize="13"
                                            FontWeight="SemiBold"
-                                           Text="{loc:T '① 备份原版游戏'}" />
+                                           Text="{loc:T '① 备份原版'}" />
                                 <TextBlock Margin="8,0,0,0"
                                            VerticalAlignment="Center"
                                            FontSize="11"
@@ -370,7 +370,7 @@
                                        FontSize="11.5"
                                        Foreground="{DynamicResource Text.Secondary}"
                                        TextWrapping="Wrap"
-                                       Text="{loc:T '在「游戏实例」页选中实例，点「备份原版游戏」，它会把一份干净的原版存到 backup\MO。'}" />
+                                       Text="{loc:T '在「游戏实例」页点实例卡片上的「备份原版」，它会把一份干净的原版存到 backup\original。'}" />
                             <TextBlock Margin="0,6,0,0"
                                        FontSize="11.5"
                                        Foreground="{DynamicResource Text.Secondary}"

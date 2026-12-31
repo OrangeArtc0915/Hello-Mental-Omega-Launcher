@@ -23,7 +23,7 @@ namespace HMOL.App.Windows;
 /// </para>
 ///
 /// <para>
-/// 最后一步只讲「接下来建议做什么」，尤其把「备份原版游戏」为什么必须做说透——
+/// 最后一步只讲「接下来建议做什么」，尤其把「备份原版」为什么必须做说透——
 /// 没有这份备份，按包卸载就无从还原被覆盖的原文件，卸载只剩全量恢复一条路。
 /// </para>
 ///
@@ -477,7 +477,7 @@ public partial class ConfigWizardWindow : Window
 
             MarkFirstRunCompleted();
 
-            // 建完不直接关窗：再走一步把「备份原版游戏」和「联机怎么用」讲清楚。
+            // 建完不直接关窗：再走一步把「备份原版」和「联机怎么用」讲清楚。
             // 这两件事新人最容易漏，而漏掉原版备份会让卸载只剩「全量恢复」一条路。
             ChoiceWindow.Info(this, Loc.T("实例已创建"), Loc.F("{0}。接下来还有两件建议尽早做的事。", result.Message));
             SwitchStep(5);

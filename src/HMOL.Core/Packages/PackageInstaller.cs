@@ -367,8 +367,8 @@ public static class PackageInstaller
     /// 卸载一个包：
     /// <list type="bullet">
     /// <item>单个 .map 文件：直接从 <c>Maps\Custom</c> 删除，不需要原版备份。</item>
-    /// <item>有精确安装记录：只删这个包的文件，被它覆盖掉的原版文件从 MO 备份还原。</item>
-    /// <item>没有记录：全量恢复（清空游戏目录后从 MO 备份复制），可用 allowFullRestore 禁止。</item>
+    /// <item>有精确安装记录：只删这个包的文件，被它覆盖掉的原版文件从该实例类型对应的原版备份还原。</item>
+    /// <item>没有记录：全量恢复（清空游戏目录后从该实例类型对应的原版备份复制），可用 allowFullRestore 禁止。</item>
     /// </list>
     /// </summary>
     public static UninstallOutcome Uninstall(GameInstance instance, PackageType type, string packageName,
@@ -393,9 +393,11 @@ public static class PackageInstaller
             if (record is { Files.Count: > 0 })
                 return UninstallSelective(instance, type, packageName, record, progress, token);
 
-            if (!Directory.Exists(BackupService.OriginalBackupPath))
-                return FailUninstall(Loc.T("未找到原版游戏备份。请先执行「备份原版游戏」，把原版游戏备份到：\n") +
-                                     BackupService.OriginalBackupPath +
+            var originalBackupPath = BackupService.OriginalBackupPathOf(instance);
+
+            if (!Directory.Exists(originalBackupPath))
+                return FailUninstall(Loc.F("未找到「{0}」原版游戏备份。请先在实例页执行「备份原版」，把原版游戏备份到：\n{1}",
+                                         GameKinds.DisplayName(instance.Kind), originalBackupPath) +
                                      Loc.T("\n\n原版备份是按包卸载、恢复原版状态的必要条件。"));
 
             if (!allowFullRestore)
@@ -430,7 +432,7 @@ public static class PackageInstaller
     /// <summary>
     /// 按选定的文件卸载：只处理用户勾选的那几个文件，其余包与文件一律不动。
     /// 安装记录跟着缩减——全勾完就删掉记录，只勾一部分则记录里保留剩下的，方便之后再卸。
-    /// 被这些文件覆盖掉的原版文件，从 MO 原版备份还原回去。
+    /// 被这些文件覆盖掉的原版文件，从该实例类型对应的原版备份还原回去。
     /// </summary>
     public static UninstallOutcome UninstallFiles(GameInstance instance, PackageType type, string packageName,
         IReadOnlyCollection<string> files, IProgress<ProgressSample>? progress = null, CancellationToken token = default)
@@ -783,6 +785,7 @@ public static class PackageInstaller
     {
         var journal = new OperationJournal(Paths.ScratchFor(instance.EffectiveGameDir));
         var targetRoot = PathGuard.NormalizeRoot(instance.EffectiveGameDir);
+        var originalBackup = BackupService.OriginalBackupPathOf(instance);
 
         var deleted = 0;
         var deleteFailed = 0;
@@ -824,7 +827,7 @@ public static class PackageInstaller
 
                 deleted++;
 
-                var backupFile = Path.Combine(BackupService.OriginalBackupPath,
+                var backupFile = Path.Combine(originalBackup,
                     normalized.Replace('/', Path.DirectorySeparatorChar));
                 if (File.Exists(backupFile)) toRestore.Add(normalized);
             }
@@ -832,12 +835,12 @@ public static class PackageInstaller
             // 2) 自下而上清理空目录
             var cleaned = DirectoryCopier.CleanEmptyDirectories(targetRoot, handled);
 
-            // 3) 从 MO 备份还原被覆盖掉的原版文件
+            // 3) 从对应类型的原版备份还原被覆盖掉的原版文件
             foreach (var relative in toRestore)
             {
                 token.ThrowIfCancellationRequested();
 
-                var source = Path.Combine(BackupService.OriginalBackupPath,
+                var source = Path.Combine(originalBackup,
                     relative.Replace('/', Path.DirectorySeparatorChar));
 
                 if (!PathGuard.TryResolve(targetRoot, relative, out var destination)) continue;
@@ -938,8 +941,8 @@ public static class PackageInstaller
                     throw new IOException(Loc.F("无法移走现有内容：{0}", entry));
             }
 
-            // 2) 从 MO 备份复制
-            var summary = DirectoryCopier.Copy(BackupService.OriginalBackupPath, targetRoot,
+            // 2) 从对应类型的原版备份复制
+            var summary = DirectoryCopier.Copy(BackupService.OriginalBackupPathOf(instance), targetRoot,
                 CopyConflictPolicy.Overwrite, journal,
                 progress is null ? null : new ProgressSpan(progress, 0.05, 0.95), token);
 

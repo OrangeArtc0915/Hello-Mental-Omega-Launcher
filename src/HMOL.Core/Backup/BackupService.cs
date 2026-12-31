@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using System.Text.Unicode;
 using HMOL.Core.App;
 using HMOL.Core.Games;
+using HMOL.Core.Instances;
 using HMOL.Core.IO;
 using HMOL.Core.Logging;
 using HMOL.Core.Localization;
@@ -13,9 +14,10 @@ using HMOL.Core.Localization;
 namespace HMOL.Core.Backup;
 
 /// <summary>
-/// 备份 / 还原 / 原版备份。目录与命名规则按旧版：
+/// 备份 / 还原 / 原版备份。目录与命名规则：
 /// <list type="bullet">
-/// <item>原版备份固定放 <c>backup\MO</c>，名称不可改。</item>
+/// <item>原版备份放 <c>backup\original</c> 下，按游戏类型分目录：<c>MO</c> / <c>RA2</c> / <c>YR</c>，
+/// 其它 Mod 按实例放在 <c>Other\&lt;实例 Id&gt;</c>；旧版 <c>backup\MO</c> 会自动迁移到 <c>backup\original\MO</c>。</item>
 /// <item>用户备份放 <c>backup\game\&lt;名称&gt;</c>，名称需通过校验（禁止 MO / mo / Mo / mO / 原版 等保留名）。</item>
 /// <item>每个备份目录里可有 <c>backup_info.json</c> 元数据。</item>
 /// </list>
@@ -24,11 +26,16 @@ namespace HMOL.Core.Backup;
 /// </summary>
 public static class BackupService
 {
-    /// <summary>原版游戏备份目录名（固定，用户不可重命名）。</summary>
-    public const string OriginalBackupDirectoryName = "MO";
+    /// <summary>原版备份根目录名：<c>backup\original</c>。</summary>
+    public const string OriginalBackupRootName = "original";
+
+    /// <summary>旧版原版备份目录名：<c>backup\MO</c>，读取时自动迁移。</summary>
+    public const string LegacyOriginalBackupDirectoryName = "MO";
 
     /// <summary>用户备份目录根。</summary>
     public const string UserBackupRootName = "game";
+
+    private static readonly object MigrationGate = new();
 
     /// <summary>备份元数据文件名。</summary>
     public const string BackupInfoFileName = DirectoryCopier.BackupInfoFileName;
@@ -56,8 +63,79 @@ public static class BackupService
     /// <summary>备份根目录。</summary>
     public static string BackupRoot => Paths.Backup;
 
-    /// <summary>原版游戏备份目录：<c>backup\MO</c>。</summary>
-    public static string OriginalBackupPath => Path.Combine(BackupRoot, OriginalBackupDirectoryName);
+    /// <summary>原版备份根目录：<c>backup\original</c>。</summary>
+    public static string OriginalBackupRoot => Path.Combine(BackupRoot, OriginalBackupRootName);
+
+    /// <summary>某游戏类型（及其它 Mod 的实例）的原版备份目录。</summary>
+    public static string OriginalBackupPathOf(GameKind kind, string? instanceId = null)
+    {
+        var root = OriginalBackupRoot;
+
+        return kind switch
+        {
+            GameKind.MentalOmega => Path.Combine(root, "MO"),
+            GameKind.OriginalRa2 => Path.Combine(root, "RA2"),
+            GameKind.YurisRevenge => Path.Combine(root, "YR"),
+            _ => Path.Combine(root, "Other",
+                PathGuard.SanitizeFileName(string.IsNullOrWhiteSpace(instanceId) ? "unknown" : instanceId).Trim().TrimEnd('.'))
+        };
+    }
+
+    /// <summary>指定实例对应的原版备份目录（会顺带迁移旧版 <c>backup\MO</c>）。</summary>
+    public static string OriginalBackupPathOf(GameInstance instance)
+    {
+        MigrateLegacyOriginalBackup();
+        return OriginalBackupPathOf(instance.Kind, instance.Id);
+    }
+
+    /// <summary>指定实例是否已有对应类型的原版备份。</summary>
+    public static bool HasOriginalBackup(GameInstance instance) => Directory.Exists(OriginalBackupPathOf(instance));
+
+    /// <summary>原版备份在界面上的名称。</summary>
+    public static string OriginalDisplayName(GameKind kind, string? sourceInstance = null) => kind switch
+    {
+        GameKind.MentalOmega => Loc.T("心灵终结原版"),
+        GameKind.OriginalRa2 => Loc.T("红警2原版"),
+        GameKind.YurisRevenge => Loc.T("尤里的复仇原版"),
+        _ => string.IsNullOrWhiteSpace(sourceInstance)
+            ? Loc.T("其他Mod原版")
+            : Loc.F("其他Mod原版（{0}）", sourceInstance)
+    };
+
+    /// <summary>
+    /// 旧版把原版备份固定在 <c>backup\MO</c>；新版统一放到 <c>backup\original\MO</c>。
+    /// 目标位置已经有备份时保留旧目录不动，避免覆盖用户数据。
+    /// </summary>
+    public static void MigrateLegacyOriginalBackup()
+    {
+        lock (MigrationGate)
+        {
+            try
+            {
+                var legacy = Path.Combine(BackupRoot, LegacyOriginalBackupDirectoryName);
+                if (!Directory.Exists(legacy)) return;
+
+                var target = OriginalBackupPathOf(GameKind.MentalOmega);
+                if (Directory.Exists(target)) return;
+
+                Directory.CreateDirectory(OriginalBackupRoot);
+                Directory.Move(legacy, target);
+
+                var info = ReadInfo(target);
+                if (info is not null && info.GameKind is null)
+                {
+                    info.GameKind = GameKind.MentalOmega;
+                    WriteInfo(target, info, touchCreatedAt: false);
+                }
+
+                Log.Info(Loc.F("已迁移旧版原版备份：{0} → {1}", legacy, target));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(Loc.F("迁移旧版原版备份失败：{0}", ex.Message));
+            }
+        }
+    }
 
     /// <summary>用户备份根目录：<c>backup\game</c>。</summary>
     public static string UserBackupRoot => Path.Combine(BackupRoot, UserBackupRootName);
@@ -127,10 +205,16 @@ public static class BackupService
     /// <summary>枚举所有可用备份：原版备份排在最前，随后是用户备份。</summary>
     public static IReadOnlyList<BackupEntry> List()
     {
+        MigrateLegacyOriginalBackup();
+
         var result = new List<BackupEntry>();
 
-        if (Directory.Exists(OriginalBackupPath))
-            result.Add(BuildEntry(BackupKind.Original, Loc.T("原版游戏"), OriginalBackupPath));
+        foreach (var (kind, directory) in EnumerateOriginalBackups())
+        {
+            var info = ReadInfo(directory);
+            var name = OriginalDisplayName(kind, info?.SourceInstance);
+            result.Add(BuildEntry(BackupKind.Original, name, directory, kind, info));
+        }
 
         try
         {
@@ -254,26 +338,37 @@ public static class BackupService
     }
 
     /// <summary>
-    /// 备份原版游戏到 <c>backup\MO</c>（对应旧版 _backup_original_game）。
-    /// overwrite 为 false 且已存在原版备份时直接失败。
+    /// 按实例的游戏类型备份原版游戏到 <c>backup\original\...</c>。
+    /// overwrite 为 false 且该类型原版备份已存在时直接失败。
     /// </summary>
-    public static BackupOutcome BackupOriginal(string sourceDirectory, bool overwrite = false,
+    public static BackupOutcome BackupOriginal(GameInstance instance, bool overwrite = false,
         IProgress<ProgressSample>? progress = null, CancellationToken token = default)
     {
+        if (instance is null) return Fail(Loc.T("未指定实例"));
+
+        var sourceDirectory = instance.GameDir;
+
         if (string.IsNullOrWhiteSpace(sourceDirectory) || !Directory.Exists(sourceDirectory))
             return Fail(Loc.F("源目录不存在：{0}", sourceDirectory));
 
-        if (!GameLocator.IsMoDirectory(sourceDirectory))
+        if (!GameLocator.IsGameDirectory(sourceDirectory, instance.Kind, instance.EffectiveExecutable))
         {
-            return Fail(Loc.T("所选目录不是有效的心灵终结游戏目录：\n") + sourceDirectory +
-                        Loc.T("\n\n有效目录需满足：含 Mental_Omega 子目录，或目录/父目录内含 ") +
-                        Loc.T("MentalOmegaClient.exe 或 \"Mental Omega.exe\"。"));
+            var detail = instance.Kind == GameKind.MentalOmega
+                ? Loc.T("所选目录不是有效的心灵终结游戏目录：\n") + sourceDirectory +
+                  Loc.T("\n\n有效目录需满足：含 Mental_Omega 子目录，或目录/父目录内含 ") +
+                  Loc.T("MentalOmegaClient.exe 或 \"Mental Omega.exe\"。")
+                : Loc.F("所选目录不是有效的「{0}」游戏目录：\n{1}\n\n请检查实例的游戏类型与主程序设置是否正确。",
+                    GameKinds.DisplayName(instance.Kind), sourceDirectory);
+
+            return Fail(detail);
         }
 
-        if (Directory.Exists(OriginalBackupPath) && !overwrite)
-            return Fail(Loc.F("原版游戏备份已存在：{0}", OriginalBackupPath));
+        var target = OriginalBackupPathOf(instance);
 
-        var staging = Path.Combine(BackupRoot, "staging_original");
+        if (Directory.Exists(target) && !overwrite)
+            return Fail(Loc.F("原版游戏备份已存在：{0}", target));
+
+        var staging = Path.Combine(BackupRoot, $"staging_original_{DateTime.Now:yyyyMMdd_HHmmss_fff}");
         TryDeleteDirectory(staging);
 
         try
@@ -309,8 +404,10 @@ public static class BackupService
             WriteInfo(staging, new BackupInfo
             {
                 Type = "original",
-                Name = Loc.T("原版游戏"),
-                SourceInstanceId = "original",
+                Name = OriginalDisplayName(instance.Kind, instance.Name),
+                GameKind = instance.Kind,
+                SourceInstance = instance.Name,
+                SourceInstanceId = instance.Id,
                 SourcePath = sourceDirectory,
                 FileCount = summary.Total,
                 FailedCount = summary.Failed,
@@ -318,13 +415,13 @@ public static class BackupService
                 BackupSizeBytes = backupSize
             });
 
-            Publish(staging, OriginalBackupPath);
+            Publish(staging, target);
             progress?.Report(new ProgressSample(1));
 
-            var message = Loc.F("原版游戏备份创建成功\n备份位置：{0}\n共 {1} 个文件", OriginalBackupPath, summary.Total) +
+            var message = Loc.F("原版游戏备份创建成功\n备份位置：{0}\n共 {1} 个文件", target, summary.Total) +
                           (summary.Failed > 0 ? Loc.F("\n（其中 {0} 个文件复制失败）", summary.Failed) : string.Empty);
 
-            Log.Info(Loc.F("原版备份完成：{0} 个文件 → {1}", summary.Total, OriginalBackupPath));
+            Log.Info(Loc.F("原版备份完成：{0} 个文件 → {1}", summary.Total, target));
 
             return new BackupOutcome(true, false, message, summary.Total, summary.Failed, backupSize);
         }
@@ -346,7 +443,8 @@ public static class BackupService
     /// 目标目录现有内容先整体搬进隔离区，复制失败或取消会原样搬回来。
     /// </summary>
     public static BackupOutcome Restore(string backupDirectory, string targetDirectory,
-        IProgress<ProgressSample>? progress = null, CancellationToken token = default)
+        IProgress<ProgressSample>? progress = null, CancellationToken token = default,
+        GameKind? kind = null, string? executable = null)
     {
         if (string.IsNullOrWhiteSpace(backupDirectory) || !Directory.Exists(backupDirectory))
             return Fail(Loc.F("备份目录不存在：{0}", backupDirectory));
@@ -397,9 +495,11 @@ public static class BackupService
             journal.Commit();
             progress?.Report(new ProgressSample(1));
 
-            var warning = GameLocator.IsMoDirectory(target)
+            var resolvedKind = kind ?? ReadInfo(backupDirectory)?.GameKind ?? GameKind.MentalOmega;
+            var warning = GameLocator.IsGameDirectory(target, resolvedKind, executable)
                 ? string.Empty
-                : Loc.T("\n\n⚠️ 恢复后未能识别为有效的心灵终结游戏目录，请手动检查游戏文件是否完整。");
+                : Loc.F("\n\n⚠️ 恢复后未能识别为有效的「{0}」游戏目录，请手动检查游戏文件是否完整。",
+                    GameKinds.DisplayName(resolvedKind));
 
             Log.Info(Loc.F("恢复完成：{0} → {1}，{2} 个文件，失败 {3}", backupDirectory, target, summary.Total, summary.Failed));
 
@@ -489,9 +589,33 @@ public static class BackupService
 
     // ————— 内部 —————
 
-    private static BackupEntry BuildEntry(BackupKind kind, string name, string directory)
+    private static IEnumerable<(GameKind Kind, string Path)> EnumerateOriginalBackups()
     {
-        var info = ReadInfo(directory);
+        var root = OriginalBackupRoot;
+        if (!Directory.Exists(root)) yield break;
+
+        foreach (var (kind, name) in new[]
+                 {
+                     (GameKind.MentalOmega, "MO"),
+                     (GameKind.OriginalRa2, "RA2"),
+                     (GameKind.YurisRevenge, "YR")
+                 })
+        {
+            var path = Path.Combine(root, name);
+            if (Directory.Exists(path)) yield return (kind, path);
+        }
+
+        var otherRoot = Path.Combine(root, "Other");
+        if (!Directory.Exists(otherRoot)) yield break;
+
+        foreach (var path in Directory.EnumerateDirectories(otherRoot).OrderBy(path => path))
+            yield return (GameKind.Other, path);
+    }
+
+    private static BackupEntry BuildEntry(BackupKind kind, string name, string directory,
+        GameKind? gameKind = null, BackupInfo? info = null)
+    {
+        info ??= ReadInfo(directory);
 
         // 备份是只读快照：元数据里已有文件数与体积时直接使用，列表刷新不再逐个遍历大备份目录
         var hasFastInfo = info is { FileCount: > 0, BackupSizeBytes: > 0 };
@@ -515,7 +639,7 @@ public static class BackupService
         }
 
         return new BackupEntry(kind, name, directory, created, fileCount, size,
-            info?.SourceInstance ?? string.Empty);
+            info?.SourceInstance ?? string.Empty, gameKind);
     }
 
     /// <summary>
@@ -550,11 +674,11 @@ public static class BackupService
         TryDeleteDirectory(retired);
     }
 
-    private static void WriteInfo(string directory, BackupInfo info)
+    private static void WriteInfo(string directory, BackupInfo info, bool touchCreatedAt = true)
     {
         try
         {
-            info.CreatedAt = DateTime.Now;
+            if (touchCreatedAt) info.CreatedAt = DateTime.Now;
             File.WriteAllText(Path.Combine(directory, BackupInfoFileName),
                 JsonSerializer.Serialize(info, Options));
         }

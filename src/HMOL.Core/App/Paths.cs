@@ -44,7 +44,7 @@ public static class Paths
     /// </summary>
     public static string LanguageDirectory { get; private set; } = string.Empty;
 
-    /// <summary>备份根目录：<c>backup\MO</c> 放原版备份，<c>backup\game\&lt;名称&gt;</c> 放用户备份。</summary>
+    /// <summary>备份根目录：<c>backup\original</c> 按游戏类型放原版备份，<c>backup\game\&lt;名称&gt;</c> 放用户备份。</summary>
     public static string Backup { get; private set; } = string.Empty;
 
     public static string Log { get; private set; } = string.Empty;

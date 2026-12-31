@@ -6,6 +6,7 @@ using HMOL.App.Controls;
 using HMOL.App.Controls.Svg;
 using HMOL.App.Windows;
 using HMOL.Core.Backup;
+using HMOL.Core.Games;
 using HMOL.Core.Instances;
 using HMOL.Core.IO;
 using HMOL.Core.Localization;
@@ -26,7 +27,9 @@ public sealed class BackupRowItem
 
     public bool IsSelected { get; }
 
-    public string Title => Entry.Kind == BackupKind.Original ? Loc.T("原版游戏（MO）") : Entry.Name;
+    public string Title => Entry.Kind == BackupKind.Original
+        ? BackupService.OriginalDisplayName(Entry.GameKind ?? GameKind.MentalOmega, Entry.SourceInstance)
+        : Entry.Name;
 
     public string KindText => Entry.KindText;
 
@@ -106,7 +109,6 @@ public partial class PageInstanceBackups : LauncherPage
             : Loc.T("还没有当前实例：请先把某个实例设为当前实例，再创建备份或还原。");
 
         BtnBackup.IsEnabled = ready;
-        BtnBackupOriginal.IsEnabled = ready;
         BtnRestore.IsEnabled = ready && _selectedBackup is not null;
         BtnDeleteBackup.IsEnabled = _selectedBackup is not null;
     }
@@ -220,57 +222,6 @@ public partial class PageInstanceBackups : LauncherPage
         }
     }
 
-    private async void OnBackupOriginalClick(object sender, RoutedEventArgs e)
-    {
-        var instance = InstanceManager.Current;
-        if (instance is null) return;
-
-        var owner = Window.GetWindow(this);
-        var overwrite = false;
-
-        if (Directory.Exists(BackupService.OriginalBackupPath))
-        {
-            var existing = ChoiceWindow.Ask(owner, Loc.T("原版备份已存在"),
-                Loc.F("已存在原版游戏备份：\n{0}", BackupService.OriginalBackupPath),
-                Loc.T("原版备份是按包卸载、恢复原版状态的必要条件；覆盖会删除现有原版备份。"),
-                new ChoiceOption(Loc.T("覆盖"), "overwrite", ButtonTone.Danger),
-                new ChoiceOption(Loc.T("取消"), "cancel"));
-
-            if (existing != "overwrite") return;
-            overwrite = true;
-        }
-
-        var choice = ChoiceWindow.Ask(owner, Loc.T("备份原版游戏"),
-            Loc.F("将把当前实例的游戏目录备份为原版游戏：\n{0}", instance.GameDir),
-            Loc.T("请确认该实例当前是原版状态（未安装任何插件包）。原版备份固定放在 backup\\MO，名称不可改。"),
-            new ChoiceOption(Loc.T("开始备份"), "backup", ButtonTone.Solid),
-            new ChoiceOption(Loc.T("取消"), "cancel"));
-
-        if (choice != "backup") return;
-
-        var progress = ProgressWindow.Open(owner, Loc.T("备份原版游戏"), Loc.T("正在复制原版游戏文件…"));
-
-        try
-        {
-            var gameDir = instance.GameDir;
-            var outcome = await Task.Run(() =>
-                BackupService.BackupOriginal(gameDir, overwrite, progress.Sample, progress.Token));
-
-            progress.Finish();
-
-            if (outcome.Success) Notify(outcome.Message, Loc.T("原版备份完成"), MessageBoxImage.Information);
-            ShowNotice(outcome.Message, !outcome.Success);
-
-            await RefreshBackupsAsync();
-        }
-        catch (Exception ex)
-        {
-            progress.Finish();
-            Log.Error(Loc.T("备份原版游戏失败"), ex);
-            ShowNotice(Loc.F("备份原版游戏失败：{0}", ex.Message), true);
-        }
-    }
-
     private async void OnRestoreClick(object sender, RoutedEventArgs e)
     {
         var instance = InstanceManager.Current;
@@ -304,7 +255,8 @@ public partial class PageInstanceBackups : LauncherPage
             var target = instance.EffectiveGameDir;
 
             var outcome = await Task.Run(() =>
-                BackupService.Restore(source, target, progress.Sample, progress.Token));
+                BackupService.Restore(source, target, progress.Sample, progress.Token,
+                    instance.Kind, instance.EffectiveExecutable));
 
             progress.Finish();
 
@@ -329,7 +281,7 @@ public partial class PageInstanceBackups : LauncherPage
         var owner = Window.GetWindow(this);
 
         var detail = backup.Entry.Kind == BackupKind.Original
-            ? Loc.T("原版备份被删除后，按包卸载与「恢复原版状态」都不可用，需要重新执行「备份原版游戏」。")
+            ? Loc.T("原版备份被删除后，对应类型的按包卸载与「恢复原版状态」都不可用，需要在实例卡片上重新执行「备份原版」。")
             : Loc.T("备份目录会被整个删除，备份里的游戏文件无法找回。");
 
         var choice = ChoiceWindow.Ask(owner, Loc.T("删除备份"),

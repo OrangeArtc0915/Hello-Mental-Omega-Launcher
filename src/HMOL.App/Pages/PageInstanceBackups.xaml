@@ -74,12 +74,6 @@
                                              FontSize="12.5"
                                              Tone="Solid"
                                              Click="OnBackupClick" />
-                            <c:OutlineButton x:Name="BtnBackupOriginal"
-                                             Margin="8,0,0,0"
-                                             Padding="14,6"
-                                             Content="{loc:T '备份原版游戏'}"
-                                             FontSize="12.5"
-                                             Click="OnBackupOriginalClick" />
                             <c:OutlineButton x:Name="BtnRestore"
                                              Margin="8,0,0,0"
                                              Padding="14,6"

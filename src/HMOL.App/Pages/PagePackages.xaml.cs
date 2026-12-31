@@ -7,6 +7,7 @@ using HMOL.App.Controls.Svg;
 using HMOL.App.Services;
 using HMOL.App.Windows;
 using HMOL.Core.Backup;
+using HMOL.Core.Games;
 using HMOL.Core.Instances;
 using HMOL.Core.IO;
 using HMOL.Core.Logging;
@@ -1221,7 +1222,9 @@ public partial class PagePackages : LauncherPage
         // 单个 .map 文件不需要原版备份；其余包优先按记录选择性卸载，没有记录时只能全量恢复
         var mapFileOnly = type == PackageType.Map && !PackageTypes.IsArchiveExtension(Path.GetExtension(name));
         var hasRecord = HasInstallRecord(instance, type, name);
-        var hasOriginalBackup = Directory.Exists(BackupService.OriginalBackupPath);
+        var originalBackupPath = BackupService.OriginalBackupPathOf(instance);
+        var hasOriginalBackup = Directory.Exists(originalBackupPath);
+        var kindName = GameKinds.DisplayName(instance.Kind);
 
         // 游戏目录里的 .bak-<时间戳> 备份可能成千上万，扫全盘不能压在主线程上，先到后台扫一遍
         IReadOnlyList<PackageInstaller.RevertPoint> revertPoints;
@@ -1247,14 +1250,14 @@ public partial class PagePackages : LauncherPage
         {
             if (hasRecord)
             {
-                detail.Append(Loc.T("• 选择性卸载：只删除该包装进游戏目录的文件，被它覆盖掉的原版文件从 MO 原版备份还原。\n"));
+                detail.Append(Loc.T("• 选择性卸载：只删除该包装进游戏目录的文件，被它覆盖掉的原版文件从原版备份还原。\n"));
 
                 if (hasOriginalBackup)
                     options.Add(new ChoiceOption(Loc.T("选择性卸载"), "selective", ButtonTone.Solid));
                 else
-                    detail.Append(Loc.T("  注意：还没有 MO 原版备份，无法还原被覆盖的原版文件，只能选全量恢复。\n"));
+                    detail.Append(Loc.F("  注意：当前实例（{0}）还没有原版备份，无法还原被覆盖的原版文件，只能选全量恢复。\n", kindName));
 
-                detail.Append(Loc.T("• 按文件删除：从安装记录里逐个勾选，只删勾中的文件，其余保留在游戏目录，被覆盖的原版同样从 MO 原版备份还原。\n"));
+                detail.Append(Loc.T("• 按文件删除：从安装记录里逐个勾选，只删勾中的文件，其余保留在游戏目录，被覆盖的原版同样从原版备份还原。\n"));
                 options.Add(new ChoiceOption(Loc.T("按文件删除…"), "files"));
             }
             else
@@ -1262,7 +1265,7 @@ public partial class PagePackages : LauncherPage
                 detail.Append(Loc.T("包目录里没有找到该包的精确安装记录，无法选择性卸载。\n"));
             }
 
-            detail.Append(Loc.T("• 全量恢复原版：清空当前实例的游戏目录，再用 MO 原版备份整体覆盖，") +
+            detail.Append(Loc.T("• 全量恢复原版：清空当前实例的游戏目录，再用原版备份整体覆盖，") +
                           Loc.T("实例上安装的所有包都会被移除（破坏性操作）。\n"));
 
             if (PathGuard.IsInside(instance.EffectiveGameDir, instance.InstallRecordsDirectory))
@@ -1271,7 +1274,7 @@ public partial class PagePackages : LauncherPage
             if (hasOriginalBackup)
                 options.Add(new ChoiceOption(Loc.T("全量恢复原版"), "full", ButtonTone.Danger));
             else
-                detail.Append(Loc.F("  但当前没有 MO 原版备份（{0}），请先执行「备份原版游戏」。", BackupService.OriginalBackupPath));
+                detail.Append(Loc.F("  但当前没有「{0}」的原版备份（{1}），请先在实例页执行「备份原版」。", kindName, originalBackupPath));
         }
 
         // 时间点回退与具体包无关，只要游戏目录里还留着 .bak- 备份就提供
@@ -1303,8 +1306,8 @@ public partial class PagePackages : LauncherPage
 
         if (choice == "full" && !hasOriginalBackup)
         {
-            Notify(Loc.F("未找到 MO 原版备份，无法全量恢复：\n{0}\n\n", BackupService.OriginalBackupPath) +
-                   Loc.T("请先在实例页执行「备份原版游戏」。"), Loc.T("卸载包"), MessageBoxImage.Warning);
+            Notify(Loc.F("未找到「{0}」原版备份，无法全量恢复：\n{1}\n\n", kindName, originalBackupPath) +
+                   Loc.T("请先在实例页执行「备份原版」。"), Loc.T("卸载包"), MessageBoxImage.Warning);
             return;
         }
 
@@ -1319,11 +1322,12 @@ public partial class PagePackages : LauncherPage
             if (choice == "full")
             {
                 // 全量恢复：Core 的 Restore 会先把现有内容搬进隔离区，失败可整体回滚
-                var backupPath = BackupService.OriginalBackupPath;
+                var backupPath = originalBackupPath;
                 var gameDir = instance.EffectiveGameDir;
 
                 var outcome = await Task.Run(() =>
-                    BackupService.Restore(backupPath, gameDir, progress.Sample, progress.Token));
+                    BackupService.Restore(backupPath, gameDir, progress.Sample, progress.Token,
+                        instance.Kind, instance.EffectiveExecutable));
 
                 success = outcome.Success;
                 message = outcome.Message;
@@ -1410,7 +1414,7 @@ public partial class PagePackages : LauncherPage
         // 删文件是破坏性操作，选完必须再确认一次
         var answer = ChoiceWindow.Ask(owner, Loc.T("确认删除文件"),
             Loc.F("将从游戏目录删除这 {0} 个文件。", picked.Count),
-            Loc.T("被覆盖的原版文件会从 MO 原版备份还原；未勾选的文件保留。这是破坏性操作，删除后无法撤销。"),
+            Loc.T("被覆盖的原版文件会从原版备份还原；未勾选的文件保留。这是破坏性操作，删除后无法撤销。"),
             new ChoiceOption(Loc.T("删除"), "delete", ButtonTone.Danger),
             new ChoiceOption(Loc.T("取消"), "cancel"));
 
