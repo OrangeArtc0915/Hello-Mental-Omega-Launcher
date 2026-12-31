@@ -47,8 +47,8 @@ const LTS_SERIES = "2.0";
 /** AppInfo.cs 读取失败时的兜底值，来源同 AppInfo.cs（发版时同步更新） */
 const FALLBACK: HmolInfo = {
 	name: "Hello Mental Omega Launcher",
-	version: "2.2.0",
-	versionDisplay: "v2.2.0",
+	version: "2.2.1",
+	versionDisplay: "v2.2.1",
 	author: "mmm",
 	license: "PolyForm Noncommercial 1.0.0",
 	githubUrl:
@@ -62,7 +62,7 @@ const FALLBACK: HmolInfo = {
 		"https://gitee.com/orangearc655743/Hello-Mental-Omega-Launcher/releases",
 	qqGroup: "1034243331",
 	qqGroupUrl: "https://qm.qq.com/q/ia8Zv2AtEY",
-	zipName: "HMOL-v2.2.0-win-x64.zip",
+	zipName: "HMOL-v2.2.1-win-x64.zip",
 	isLts: true,
 	ltsSeries: LTS_SERIES,
 };
