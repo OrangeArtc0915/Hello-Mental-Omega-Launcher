@@ -55,6 +55,12 @@ public static class Paths
 
     public static string SettingsFile => Path.Combine(Data, "Settings.json");
 
+    /// <summary>
+    /// 联机补丁在本地固定使用的文件名：不跟服务器路径走，别人翻下载目录也看不出它是什么，
+    /// 也不会因为它叫 .zip 就被当成普通压缩包双击打开。
+    /// </summary>
+    public const string PatchFileName = "patch.HMOL";
+
     /// <summary>同分区暂存根目录名。放在操作目标所在分区，用完即清。</summary>
     public const string ScratchDirectoryName = ".hmol-scratch";
 

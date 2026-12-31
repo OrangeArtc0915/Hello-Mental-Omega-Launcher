@@ -16,6 +16,7 @@ using HMOL.App.Windows;
 using HMOL.Core.App;
 using HMOL.Core.Extensions;
 using HMOL.Core.Instances;
+using HMOL.Core.IO;
 using HMOL.Core.Localization;
 using HMOL.Core.Logging;
 using HMOL.Core.Multiplayer;
@@ -124,6 +125,9 @@ public partial class App : Application
 
         // 注册表里的自启项指向旧路径（程序被挪过目录）时顺手改正，已经正确就一个字节都不动
         AutoStartManager.RepairIfStale();
+
+        // 上次运行如果是崩溃 / 被强杀，退出清理来不及跑，补丁包会留在盘上；启动时兜底抹掉
+        CleanupStalePatch();
 
         // 下面全是本地初始化：读配置、铺主题与字体资源、读联机配置、扫扩展目录。
         // 既不联网也不建窗口，正好塞进等门锁的这段时间里并行完成。
@@ -650,6 +654,45 @@ public partial class App : Application
     }
 
     /// <summary>
+    /// 启动时兜底：上次若崩溃 / 被强杀，退出清理没来得及跑，补丁包与下载分片会留在盘上。
+    /// 只认自己的固定文件名，不碰下载目录里的其他文件。
+    /// </summary>
+    private static void CleanupStalePatch()
+    {
+        // 新位置：启动器自己的缓存目录
+        CleanupStalePatchIn(Path.Combine(Paths.Data, ".cache"));
+
+        // 旧位置：默认下载目录与用户自定义下载目录，升级上来的机器可能还留着
+        CleanupStalePatchIn(Paths.Downloads);
+
+        var custom = SettingsStore.Current.DownloadDirectory;
+
+        if (!string.IsNullOrWhiteSpace(custom)
+            && !string.Equals(custom, Paths.Downloads, StringComparison.OrdinalIgnoreCase))
+        {
+            CleanupStalePatchIn(custom);
+        }
+    }
+
+    private static void CleanupStalePatchIn(string directory)
+    {
+        try
+        {
+            if (!Directory.Exists(directory)) return;
+
+            FileShredder.TryShred(Path.Combine(directory, Paths.PatchFileName));
+
+            // 上次下载中断留下的分片与 ETag 记录
+            foreach (var part in Directory.EnumerateFiles(directory, Paths.PatchFileName + ".part*"))
+                FileShredder.TryShred(part);
+        }
+        catch
+        {
+            // 清理失败就算了，下次启动还会再来一次
+        }
+    }
+
+    /// <summary>
     /// 供「导入配置」这类需要重建界面的操作调用：重启启动器，让新配置完整生效。
     /// </summary>
     public static void RestartForReload()
@@ -672,6 +715,9 @@ public partial class App : Application
         TrayAvailable = false;
 
         ThemeScheduleService.Stop();
+
+        // 彩蛋补丁还没装就退出：把下载到本机的补丁包抹掉，盘上不留副本
+        EasterEgg.DiscardDownloaded();
 
         // 先停背景音乐再落盘：停播会释放媒体文件句柄
         BgmPlayer.Shutdown();

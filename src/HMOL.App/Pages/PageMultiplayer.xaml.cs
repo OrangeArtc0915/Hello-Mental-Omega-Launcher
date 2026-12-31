@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using HMOL.App.Animation;
 using HMOL.App.Controls;
 using HMOL.App.Controls.Svg;
@@ -13,9 +14,12 @@ using HMOL.App.Windows;
 using HMOL.App.Windows.Multiplayer;
 using HMOL.Core.App;
 using HMOL.Core.Instances;
+using HMOL.Core.IO;
 using HMOL.Core.Logging;
 using HMOL.Core.Multiplayer;
+using HMOL.Core.Packages;
 using HMOL.Core.Localization;
+using HMOL.Core.Updater;
 
 namespace HMOL.App.Pages;
 
@@ -66,6 +70,15 @@ public partial class PageMultiplayer : LauncherPage
     /// <summary>上一次展示过的「必要文件」提示，避免同一句反复弹。</summary>
     private string? _lastRequiredHint;
 
+    /// <summary>彩蛋补丁正在下载 / 安装，挡掉重复点击。</summary>
+    private bool _patchBusy;
+
+    /// <summary>补丁下载后 10 秒内没进安装就自动抹掉，避免补丁包在盘上久留。</summary>
+    private DispatcherTimer? _patchAutoDelete;
+
+    /// <summary>下载完成后留给用户点「安装」的时间。</summary>
+    private static readonly TimeSpan PatchAutoDeleteDelay = TimeSpan.FromSeconds(10);
+
     private CancellationTokenSource? _connectCts;
     private CancellationTokenSource? _hallLoopCts;
     private Task? _hallLoopTask;
@@ -101,9 +114,13 @@ public partial class PageMultiplayer : LauncherPage
         RefreshOwnerButtons();
         RefreshHudButton();
         RefreshRequiredFilesUi();
+        RefreshPatchBar();
 
         // 樱花 Frp 的输出与 EasyTier / n2n 共用「引擎日志」，方便一起排查
         PanSakuraPlan.Log += AppendEngineLine;
+
+        // 彩蛋触发 / 下载完 / 装好后，提示条跟着变
+        EasterEgg.Changed += RefreshPatchBar;
     }
 
     private MultiplayerSession Session => MultiplayerHub.Session;
@@ -147,6 +164,7 @@ public partial class PageMultiplayer : LauncherPage
         RefreshHudButton();
         UpdateEngineHint();
         RefreshRequiredFilesUi();
+        RefreshPatchBar();
 
         // 首次进联机页的必要文件引导放到页面渲染之后，避免打断入场动画与导航
         Dispatcher.InvokeAsync(MaybePromptRequiredFiles);
@@ -170,8 +188,10 @@ public partial class PageMultiplayer : LauncherPage
         UnhookHall();
 
         PanSakuraPlan.Log -= AppendEngineLine;
+        EasterEgg.Changed -= RefreshPatchBar;
 
         StopHallLoop();
+        DisarmPatchAutoDelete();
 
         _hallChatWindow?.Close();
         _hallChatWindow = null;
@@ -1876,6 +1896,365 @@ public partial class PageMultiplayer : LauncherPage
         {
             LabNickname.Text = raw;
             LabNicknameHint.Text = Loc.T("昵称取自「设置 → 联机设置」，改动后重新进入大厅即可生效。");
+        }
+    }
+
+    // ————— 彩蛋：联机补丁 —————
+
+    /// <summary>彩蛋提示条的按钮状态；未触发或已安装时整条收起。</summary>
+    private void RefreshPatchBar()
+    {
+        if (BarPatch is null) return;
+
+        var visible = EasterEgg.Revealed && !EasterEgg.Installed;
+        BarPatch.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!visible) return;
+
+        var downloaded = EasterEgg.DownloadedFile.Length > 0 && File.Exists(EasterEgg.DownloadedFile);
+
+        BtnPatchDownload.Visibility = downloaded ? Visibility.Collapsed : Visibility.Visible;
+        BtnPatchInstall.Visibility = downloaded ? Visibility.Visible : Visibility.Collapsed;
+
+        // 已下载但还没装：从这一刻起算 10 秒，到点自动抹掉（已有计时器就不重置）
+        if (downloaded)
+        {
+            if (_patchAutoDelete is null) ArmPatchAutoDelete();
+        }
+        else
+        {
+            DisarmPatchAutoDelete();
+        }
+
+        LabPatch.Text = downloaded
+            ? Loc.T("联机补丁已下载，点「安装」选一个游戏实例装进去。")
+            : Loc.T("联机补丁可以下载了：下载后选一个游戏实例安装即可。");
+    }
+
+    private async void OnPatchDownloadClick(object sender, RoutedEventArgs e)
+    {
+        if (_patchBusy) return;
+
+        // 没有实例就没必要先把包下到盘上：装了也没处放，还会白白留一份副本
+        if (InstanceStore.All.Count == 0)
+        {
+            LabPatch.Text = Loc.T("还没有游戏实例：请先在「游戏实例」页创建实例，再回来下载。");
+            return;
+        }
+
+        _patchBusy = true;
+        BtnPatchDownload.IsEnabled = false;
+
+        try
+        {
+            var (items, error) = await DownloadManifest.FetchAsync(SettingsStore.Current.LauncherUpdateSource);
+
+            if (error is not null)
+            {
+                LabPatch.Text = Loc.F("无法获取补丁信息：{0}", error);
+                return;
+            }
+
+            // 彩蛋条目带 hidden，不会出现在下载页，只在这里取用
+            var entry = items.FirstOrDefault(item => item.Hidden && item.PrimaryUrl.Length > 0);
+
+            if (entry is null)
+            {
+                LabPatch.Text = Loc.T("补丁还没配置：请在仓库 survive 分支的 download.json 里加一条 hidden 条目。");
+                return;
+            }
+
+            var directory = PatchDownloadDirectory();
+            Directory.CreateDirectory(directory);
+
+            // 目录也藏起来：翻下载目录时不会一眼看到这个缓存
+            try { File.SetAttributes(directory, File.GetAttributes(directory) | FileAttributes.Hidden); }
+            catch { /* 设不上不影响使用 */ }
+
+            var target = Path.Combine(directory, Paths.PatchFileName);
+
+            // 同名旧包先抹掉：既不让断点续传把上一版当成新包，也不在盘上留第二份副本
+            FileShredder.TryShred(target);
+
+            var progress = ProgressWindow.Open(OwnerWindow, Loc.T("下载联机补丁"), Loc.F("正在下载 {0}…", entry.Name), canCancel: true);
+
+            try
+            {
+                var result = await ResumableDownloader.DownloadAsync(
+                    entry.PrimaryUrl, target, progress.Sample, progress.Token);
+
+                if (!result.Success)
+                {
+                    LabPatch.Text = Loc.F("下载失败：{0}", result.Message);
+                    return;
+                }
+
+                var downloaded = result.FilePath ?? target;
+
+                // 服务器路径写错时可能返回一张 HTML 页面：只接受 HMOL 加密包或受支持的压缩包
+                if (!HmolReader.IsHmol(downloaded) && !ArchiveExtractor.IsSupportedArchive(downloaded))
+                {
+                    FileShredder.TryShred(downloaded);
+
+                    LabPatch.Text = Loc.T("下载到的文件不是有效的补丁包，请稍后重试。");
+                    return;
+                }
+
+                // 补丁链路不写日志：文件名与路径都不落在日志文件里
+                try { File.SetAttributes(downloaded, FileAttributes.Hidden | FileAttributes.NotContentIndexed); }
+                catch { /* 设不上也不影响使用 */ }
+
+                EasterEgg.MarkDownloaded(downloaded);
+                ArmPatchAutoDelete();
+            }
+            finally
+            {
+                progress.Finish();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            LabPatch.Text = Loc.T("下载已取消。");
+        }
+        catch (Exception ex)
+        {
+            LabPatch.Text = Loc.F("下载失败：{0}", ex.Message);
+        }
+        finally
+        {
+            _patchBusy = false;
+            BtnPatchDownload.IsEnabled = true;
+            RefreshPatchBar();
+        }
+    }
+
+    private async void OnPatchInstallClick(object sender, RoutedEventArgs e)
+    {
+        if (_patchBusy) return;
+
+        var archive = EasterEgg.DownloadedFile;
+
+        if (archive.Length == 0 || !File.Exists(archive))
+        {
+            LabPatch.Text = Loc.T("补丁文件不在，请重新下载。");
+            return;
+        }
+
+        // 从点下「安装」这一刻起，补丁包就归安装流程管：后面不管是成功、失败，
+        // 还是在选择实例的窗口里取消，收尾时都当场抹掉，盘上不留副本
+        _patchBusy = true;
+        BtnPatchInstall.IsEnabled = false;
+        DisarmPatchAutoDelete();
+
+        string? outcome = null;
+
+        try
+        {
+            outcome = await InstallPickedInstanceAsync(archive);
+        }
+        catch (Exception ex)
+        {
+            outcome = Loc.F("安装失败：{0}", ex.Message);
+        }
+        finally
+        {
+            DiscardPatch(archive);
+
+            _patchBusy = false;
+            BtnPatchInstall.IsEnabled = true;
+            RefreshPatchBar();
+
+            // RefreshPatchBar 会改写提示文本，失败 / 取消的原因放在它之后再写
+            if (outcome is not null && !EasterEgg.Installed)
+                LabPatch.Text = Loc.F("{0}（补丁包已删除，需要重装请重新下载）", outcome);
+        }
+    }
+
+    /// <summary>选一个实例装进去。返回 null 表示装成功，否则是失败或取消的原因。</summary>
+    private async Task<string?> InstallPickedInstanceAsync(string archive)
+    {
+        var instances = InstanceStore.All;
+
+        if (instances.Count == 0)
+            return Loc.T("还没有游戏实例：请先在「游戏实例」页创建实例，再回来安装。");
+
+        var items = instances
+            .Select(instance => new PickItem(instance.Id, instance.Name,
+                string.IsNullOrWhiteSpace(instance.GameDir) ? Loc.T("（未设置游戏目录）") : instance.GameDir))
+            .ToList();
+
+        var picked = PickWindow.Pick(OwnerWindow, Loc.T("安装联机补丁"), Loc.T("选择要安装到哪个游戏实例："), items, PickMode.Single);
+
+        if (picked is null || picked.Count == 0) return Loc.T("已取消安装。");
+
+        var target = instances.FirstOrDefault(instance =>
+            string.Equals(instance.Id, picked[0], StringComparison.OrdinalIgnoreCase));
+
+        if (target is null) return Loc.T("已取消安装。");
+
+        if (string.IsNullOrWhiteSpace(target.GameDir) || !Directory.Exists(target.GameDir))
+            return Loc.F("实例「{0}」的游戏目录不可用：{1}", target.Name, target.GameDir);
+
+        var progress = ProgressWindow.Open(OwnerWindow, Loc.T("安装联机补丁"),
+            Loc.F("正在解压到「{0}」…", target.Name), canCancel: true);
+
+        try
+        {
+            var (ok, message) = await Task.Run(
+                () => InstallPatch(archive, target.GameDir, progress.Sample, progress.Token),
+                progress.Token);
+
+            if (!ok) return Loc.F("安装失败：{0}", message);
+
+            EasterEgg.MarkInstalled();
+
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            return Loc.T("安装已取消。");
+        }
+        catch (Exception ex)
+        {
+            return Loc.F("安装失败：{0}", ex.Message);
+        }
+        finally
+        {
+            progress.Finish();
+        }
+    }
+
+    /// <summary>
+    /// 把下载好的补丁装进游戏目录。补丁可能是普通压缩包，也可能是加密的 .hmol：
+    /// 后者先解密成临时 zip 再走原来的解压流程，装完立即删掉解密产物。
+    /// </summary>
+    private static (bool Ok, string Message) InstallPatch(string archive, string gameDirectory,
+        IProgress<HMOL.Core.IO.ProgressSample>? progress, CancellationToken token)
+    {
+        if (!HmolReader.IsHmol(archive))
+            return RequiredAssetDownloader.ExtractInto(archive, gameDirectory, progress, token);
+
+        string? decrypted = null;
+        string? scratchRoot = null;
+
+        try
+        {
+            scratchRoot = Paths.ScratchFor(gameDirectory);
+
+            var scratch = Path.Combine(scratchRoot, $"hmol_{DateTime.Now:yyyyMMdd_HHmmss_fff}");
+
+            decrypted = Path.Combine(scratch, Path.GetFileNameWithoutExtension(archive) + ".zip");
+
+            HmolReader.DecryptTo(archive, decrypted);
+
+            return RequiredAssetDownloader.ExtractInto(decrypted, gameDirectory, progress, token);
+        }
+        catch (InvalidDataException ex)
+        {
+            return (false, ex.Message);
+        }
+        finally
+        {
+            // 解密产物是明文压缩包，必须覆写后删除，不能只是留在磁盘上
+            if (decrypted is not null)
+            {
+                FileShredder.TryShred(decrypted);
+
+                try
+                {
+                    var directory = Path.GetDirectoryName(decrypted);
+                    if (!string.IsNullOrEmpty(directory)) Directory.Delete(directory, recursive: true);
+                }
+                catch
+                {
+                    // 目录删不掉不影响安装结果
+                }
+            }
+
+            // 暂存根空了就一起收掉，游戏目录旁边不留一个看不懂的空文件夹
+            Paths.CleanupScratch(scratchRoot);
+        }
+    }
+
+    /// <summary>
+    /// 补丁固定存到启动器自己的数据目录，不跟随「下载目录」设置：
+    /// 免得落到桌面、U 盘或同步盘，被同步 / 备份带走。
+    /// </summary>
+    private static string PatchDownloadDirectory() => Path.Combine(Paths.Data, ".cache");
+
+    /// <summary>改造前用过的补丁文件名，装完后一并抹掉。</summary>
+    private static readonly string[] LegacyPatchFileNames =
+    [
+        "components-extra.zip",
+        "MO-online-patch.zip",
+        "patch.zip"
+    ];
+
+    /// <summary>下载完成后的 10 秒倒计时：到点还没进安装，就把包抹掉。</summary>
+    private void ArmPatchAutoDelete()
+    {
+        DisarmPatchAutoDelete();
+
+        var timer = new DispatcherTimer { Interval = PatchAutoDeleteDelay };
+
+        timer.Tick += (_, _) =>
+        {
+            DisarmPatchAutoDelete();
+
+            // 已经在装了：安装流程自己会删，这里不插手
+            if (_patchBusy) return;
+
+            var path = EasterEgg.DownloadedFile;
+
+            if (path.Length == 0 || !File.Exists(path)) return;
+
+            DiscardPatch(path);
+
+            RefreshPatchBar();
+            LabPatch.Text = Loc.T("联机补丁已 10 秒未安装，补丁包已自动删除，需要时请重新下载。");
+        };
+
+        _patchAutoDelete = timer;
+        timer.Start();
+    }
+
+    private void DisarmPatchAutoDelete()
+    {
+        if (_patchAutoDelete is null) return;
+
+        _patchAutoDelete.Stop();
+        _patchAutoDelete = null;
+    }
+
+    /// <summary>抹掉下载的补丁包与相关残留，调用后盘上不留副本。</summary>
+    private static void DiscardPatch(string archive)
+    {
+        FileShredder.TryShred(archive);
+        TryShredRelated(archive);
+    }
+
+    /// <summary>顺带抹掉同名下载残留（.part / .part.meta）与历史版本的旧补丁文件。</summary>
+    private static void TryShredRelated(string archive)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(archive);
+
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return;
+
+            foreach (var candidate in Directory.EnumerateFiles(directory, Path.GetFileName(archive) + ".part*"))
+                FileShredder.TryShred(candidate);
+
+            foreach (var name in LegacyPatchFileNames)
+            {
+                var path = Path.Combine(directory, name);
+
+                if (!string.Equals(path, archive, StringComparison.OrdinalIgnoreCase)) FileShredder.TryShred(path);
+            }
+        }
+        catch
+        {
+            // 目录不可读就算了，删不掉不该影响安装结果
         }
     }
 }

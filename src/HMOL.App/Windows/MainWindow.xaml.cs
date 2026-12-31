@@ -1586,6 +1586,9 @@ public partial class MainWindow : Window
     {
         if (sender is NavItem item) item.IsChecked = false;
 
+        // 彩蛋：连点「关于」五次，联机页出现联机补丁的提示条
+        EasterEgg.RegisterAboutClick();
+
         if (_aboutWindow is { IsLoaded: true })
         {
             if (_aboutWindow.WindowState == WindowState.Minimized)
