@@ -48,7 +48,7 @@ namespace MoLanRelay
         // 每次改动都改这个号：日志开头的 "MoLanRelay vX" 就是它。
         // 三台机器版本不一致会导致"有的能收不能发"这类诡异现象，先看这个号。
         // 语义化版本 vX.Y.Z，主菜单右下角显示的也是它。
-        public const string Version = "0.19.4";
+        public const string Version = "0.20.0";
         const int MaxPeers = 8;
 
         class Peer
@@ -1666,6 +1666,9 @@ namespace MoLanRelay
 
             // ban 阵营：按钮、投票面板、禁用限制与等待开局提示
             try { BanTick(lobby); } catch (Exception ex) { Log("ban tick error: " + ex.Message); }
+
+            // 加入房间：后台校验游戏文件 + 进度面板（避免加入时客户端「未响应」）
+            try { JoinProgressTick(lobby); } catch (Exception ex) { Log("joinprogress tick error: " + ex.Message); }
 
             // 客机进房自动勾上「准备」；有人重名时提示一次
             try { AutoReadyTick(lobby); } catch { }
@@ -7802,6 +7805,237 @@ namespace MoLanRelay
             extCheckResult = full.Count == 0 ? "" : string.Join("、", full.ToArray());
             extShortResult = shortNames.Count == 0 ? "" : string.Join("、", shortNames.ToArray());
             Log("extcheck: 根目录=" + root + " 命中=" + full.Count);
+        }
+
+        // ==================================================================
+        // 加入房间进度面板（LANGameLobby.PostJoin 的异步替代）
+        //
+        // 客户端原版 PostJoin 会在 UI 线程同步哈希游戏文件（FHCConfig.ini 里列了
+        // expandmo97.mix 等几百 MB 的文件），加入房间时客户端会卡住几秒、Windows
+        // 提示「未响应」。IL 补丁把 PostJoin 开头改成调用 BeginJoinHash：
+        //   · 立刻显示「正在加入房间」进度面板（进度条 + 已用时提示，UI 保持响应）
+        //   · 后台线程用原版 FileHashCalculator 计算哈希
+        //   · 算完后在 UI 线程补发 FHASH 并重置自动准备，随后隐藏面板
+        // ==================================================================
+
+        static object jpLobby, jpPanel, jpTitle, jpHint, jpStatus, jpBar;
+        static bool jpRunning;
+        static readonly object jpGate = new object();
+        static bool jpHashDone, jpHashOk;
+        static string jpHash = "", jpError = "";
+        static bool jpSent;
+        static DateTime jpStartedAt, jpDoneAt, jpLastTextAt;
+
+        static void JoinShowPanel(object lobby)
+        {
+            try
+            {
+                object wm = GetMember(lobby, "WindowManager");
+                Type panelType = FindType("Rampastring.XNAUI.XNAControls.XNAPanel");
+                Type lblType = FindType("Rampastring.XNAUI.XNAControls.XNALabel") ?? FindType("ClientGUI.XNALabel");
+                Type pbType = FindType("Rampastring.XNAUI.XNAControls.XNAProgressBar");
+                if (wm == null || panelType == null || lblType == null)
+                {
+                    Log("joinprogress: 缺少面板控件类型，仅使用后台校验");
+                    return;
+                }
+
+                int W = 540, H = 196;
+                int lw = GetInt(lobby, "Width", 1024), lh = GetInt(lobby, "Height", 720);
+                int X = Math.Max(0, (lw - W) / 2), Y = Math.Max(0, (lh - H) / 2);
+
+                object panel = Activator.CreateInstance(panelType, new object[] { wm });
+                SetMember(panel, "Name", "panMoJoinProgress");
+                SetMember(panel, "X", X);
+                SetMember(panel, "Y", Y);
+                SetMember(panel, "Width", W);
+                SetMember(panel, "Height", H);
+
+                object chat = GetMember(lobby, "lbChatMessages");
+                if (chat != null)
+                {
+                    object bg = GetMember(chat, "BackgroundTexture");
+                    if (bg != null) SetMember(panel, "BackgroundTexture", bg);
+                    object dm = GetMember(chat, "DrawMode");
+                    if (dm != null) SetMember(panel, "DrawMode", dm);
+                }
+                AddChildTo(lobby, panel);
+
+                jpTitle = BanAddLabel(wm, lblType, panel, "正在加入房间…", 22, 18);
+                jpHint = BanAddLabel(wm, lblType, panel, "正在校验游戏文件，请稍候…", 22, 52);
+                jpStatus = BanAddLabel(wm, lblType, panel, "游戏没有卡死，请不要重复点击或关闭窗口", 22, 84);
+
+                if (pbType != null)
+                {
+                    object bar = Activator.CreateInstance(pbType, new object[] { wm });
+                    SetMember(bar, "Name", "prgMoJoinProgress");
+                    SetMember(bar, "Maximum", 100);
+                    SetMember(bar, "Value", 0);
+                    SetMember(bar, "SmoothForwardTransition", true);
+                    SetMember(bar, "SmoothTransitionRate", 2);
+                    SetMember(bar, "X", 22);
+                    SetMember(bar, "Y", 126);
+                    SetMember(bar, "Width", W - 44);
+                    SetMember(bar, "Height", 24);
+                    AddChildTo(panel, bar);
+                    jpBar = bar;
+                }
+
+                jpPanel = panel;
+                SetMember(panel, "Visible", true);
+                Log("joinprogress: 已显示加入房间进度面板");
+            }
+            catch (Exception ex)
+            {
+                Log("joinprogress: 创建进度面板失败: " + ex.Message);
+                jpPanel = null;
+            }
+        }
+
+        /// <summary>由 LANGameLobby.PostJoin 的 IL 补丁调用。返回 true 表示已接管（跳过原同步哈希）。</summary>
+        public static bool BeginJoinHash(object lobby)
+        {
+            try
+            {
+                if (lobby == null) return false;
+                Type fhcType = FindType("DTAClient.Online.FileHashCalculator");
+                if (fhcType == null)
+                {
+                    try { fhcType = lobby.GetType().Assembly.GetType("DTAClient.Online.FileHashCalculator"); } catch { }
+                }
+                if (fhcType == null)
+                {
+                    Log("joinprogress: 找不到 FileHashCalculator，回退原流程");
+                    return false;
+                }
+
+                jpLobby = lobby;
+                jpPanel = null; jpTitle = null; jpHint = null; jpStatus = null; jpBar = null;
+                jpSent = false;
+                jpRunning = true;
+                jpStartedAt = DateTime.Now;
+                jpDoneAt = DateTime.MinValue;
+                jpLastTextAt = DateTime.MinValue;
+                lock (jpGate)
+                {
+                    jpHashDone = false;
+                    jpHashOk = false;
+                    jpHash = "";
+                    jpError = "";
+                }
+
+                JoinShowPanel(lobby);
+
+                Thread t = new Thread(delegate()
+                {
+                    try
+                    {
+                        object fhc = Activator.CreateInstance(fhcType);
+                        MethodInfo calc = FindMethod(fhcType, "CalculateHashes", 0);
+                        if (calc == null) throw new MissingMethodException("CalculateHashes");
+                        calc.Invoke(fhc, null);
+                        MethodInfo get = FindMethod(fhcType, "GetCompleteHash", 0);
+                        if (get == null) throw new MissingMethodException("GetCompleteHash");
+                        string h = Convert.ToString(get.Invoke(fhc, null)) ?? "";
+                        lock (jpGate)
+                        {
+                            jpHash = h;
+                            jpHashOk = true;
+                            jpHashDone = true;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (jpGate)
+                        {
+                            jpError = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
+                            jpHashOk = false;
+                            jpHashDone = true;
+                        }
+                    }
+                });
+                t.IsBackground = true;
+                t.Name = "MoJoinFileHash";
+                t.Start();
+                Log("joinprogress: 已接管 PostJoin，后台线程计算文件哈希");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log("joinprogress: BeginJoinHash 失败，回退原流程: " + ex.Message);
+                return false;
+            }
+        }
+
+        static void JoinProgressTick(object lobby)
+        {
+            if (!jpRunning || lobby == null) return;
+            if (!ReferenceEquals(jpLobby, lobby)) return;
+            try
+            {
+                double elapsed = Math.Max(0, (DateTime.Now - jpStartedAt).TotalSeconds);
+                bool done, ok;
+                string hash, err;
+                lock (jpGate)
+                {
+                    done = jpHashDone;
+                    ok = jpHashOk;
+                    hash = jpHash;
+                    err = jpError;
+                }
+
+                if (!jpSent && done)
+                {
+                    jpSent = true;
+                    jpDoneAt = DateTime.Now;
+                    if (ok)
+                    {
+                        try
+                        {
+                            MethodInfo send = FindMethod(lobby.GetType(), "SendMessageToHost", 1);
+                            if (send != null) send.Invoke(lobby, new object[] { "FHASH " + hash });
+                        }
+                        catch (Exception ex) { Log("joinprogress: 发送 FHASH 失败: " + ex.Message); }
+                        try { CallMethod(lobby, "ResetAutoReadyCheckbox"); } catch { }
+
+                        if (jpBar != null) SetMember(jpBar, "Value", 100);
+                        if (jpHint != null) SetMember(jpHint, "Text", "文件校验完成，正在进入房间…");
+                        if (jpStatus != null) SetMember(jpStatus, "Text", "游戏没有卡死，马上就好");
+                        Log("joinprogress: 后台文件校验完成，已发送 FHASH（" + elapsed.ToString("0.0") + " 秒）");
+                    }
+                    else
+                    {
+                        if (jpHint != null) SetMember(jpHint, "Text", "文件校验失败：" + (err ?? "").Trim());
+                        if (jpStatus != null) SetMember(jpStatus, "Text", "请返回大厅后重试");
+                        Notice(lobby, "加入房间时校验游戏文件失败：" + err, false);
+                        Log("joinprogress: 文件校验失败: " + err);
+                    }
+                }
+
+                if (done)
+                {
+                    if ((DateTime.Now - jpDoneAt).TotalMilliseconds > 600)
+                    {
+                        if (jpPanel != null) { try { SetMember(jpPanel, "Visible", false); } catch { } }
+                        jpRunning = false;
+                    }
+                    return;
+                }
+
+                // 校验期间进度条先平滑推进到 90%，算完直接到 100%
+                int cur = GetInt(jpBar, "Value", 0);
+                int target = 4 + (int)(elapsed * 8.0);
+                if (target > 90) target = 90;
+                if (jpBar != null && target > cur) SetMember(jpBar, "Value", target);
+
+                if ((DateTime.Now - jpLastTextAt).TotalMilliseconds >= 250)
+                {
+                    jpLastTextAt = DateTime.Now;
+                    if (jpStatus != null)
+                        SetMember(jpStatus, "Text", "游戏没有卡死，请不要重复点击或关闭窗口（已用时 " + ((int)elapsed) + " 秒）");
+                }
+            }
+            catch (Exception ex) { Log("joinprogress: tick 失败: " + ex.Message); }
         }
 
         // ==================================================================

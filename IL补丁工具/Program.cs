@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using dnlib.DotNet;
@@ -18,7 +18,7 @@ class Program
     static readonly string[] KnownModes =
     {
         "ime", "imediag", "imekey", "chatcmd", "deny", "lanip", "relay", "relaysend", "relayhost", "lobbyfix", "kick",
-        "mention", "tab", "preflight", "verlabel", "rxbuf", "lanport", "mapmsg", "lantick",
+        "mention", "tab", "preflight", "verlabel", "rxbuf", "lanport", "mapmsg", "lantick", "joinprogress",
         "checkstack", "pinvokes", "refs", "methods", "fields", "types", "dumpm",
         "roundtrip", "patch",
         // 早期/停用方案，保留只为历史版本能复现，安装流水线不再调用
@@ -1768,6 +1768,52 @@ class Program
                 Console.WriteLine("  LANLobby::Update: 已挂 Relay.WindowTick（视频壁纸逐帧上传）");
             }
             CheckStack(lanUpd);
+        }
+
+        // ──────────────────────────────────────────────────────────────
+        // joinprogress：加入房间时把文件校验放到后台线程，并显示「正在加入房间」进度面板
+        //   LANGameLobby::PostJoin 开头插：
+        //       if (Relay.BeginJoinHash(this)) return;
+        //   原流程会当场同步哈希几百 MB 的游戏文件（expandmo97.mix 等），UI 线程卡住
+        //   几秒，Windows 就会显示「未响应」。中继接管后在后台线程算哈希，前台显示
+        //   带进度条的面板，算完再由中继补发 FHASH 并重置自动准备。
+        // ──────────────────────────────────────────────────────────────
+        if (mode == "joinprogress")
+        {
+            var lglJ = mod.GetTypes().FirstOrDefault(t => t.Name == "LANGameLobby");
+            if (lglJ == null) { Console.WriteLine("SKIP: 找不到 LANGameLobby"); return 0; }
+            var pjJ = lglJ.Methods.FirstOrDefault(m => m.Name == "PostJoin");
+            if (pjJ == null || !pjJ.HasBody) { Console.WriteLine("SKIP: 找不到 LANGameLobby::PostJoin"); return 0; }
+            if (pjJ.MethodSig == null || pjJ.MethodSig.Params.Count != 0)
+            { Console.WriteLine("SKIP: LANGameLobby::PostJoin 签名不是无参"); return 0; }
+
+            bool doneJ = false;
+            foreach (var i in pjJ.Body.Instructions)
+            {
+                var im = i.Operand as IMethod;
+                if (im != null && im.Name == "BeginJoinHash" && im.DeclaringType != null
+                    && (string)im.DeclaringType.Name == "Relay") { doneJ = true; break; }
+            }
+            if (doneJ) Console.WriteLine("  LANGameLobby::PostJoin: 已改过，跳过");
+            else
+            {
+                var relayAsmJ = new AssemblyRefUser("MoLanRelay", new Version(0, 0, 0, 0));
+                var relayTypeJ = new TypeRefUser(mod, "MoLanRelay", "Relay", relayAsmJ);
+                var beginCallJ = new MemberRefUser(mod, "BeginJoinHash",
+                    MethodSig.CreateStatic(mod.CorLibTypes.Boolean, mod.CorLibTypes.Object), relayTypeJ);
+
+                var firstJ = pjJ.Body.Instructions[0];
+                var seqJ = new System.Collections.Generic.List<Instruction>();
+                seqJ.Add(Instruction.Create(OpCodes.Ldarg_0));
+                seqJ.Add(Instruction.Create(OpCodes.Call, beginCallJ));
+                seqJ.Add(Instruction.Create(OpCodes.Brfalse, firstJ));
+                seqJ.Add(Instruction.Create(OpCodes.Ret));
+                for (int k = 0; k < seqJ.Count; k++) pjJ.Body.Instructions.Insert(k, seqJ[k]);
+                if (pjJ.Body.MaxStack < 8) pjJ.Body.MaxStack = 8;
+                pjJ.Body.SimplifyBranches();
+                Console.WriteLine("  LANGameLobby::PostJoin: 已挂 Relay.BeginJoinHash（后台校验 + 进度面板）");
+                CheckStack(pjJ);
+            }
         }
 
         // ──────────────────────────────────────────────────────────────
