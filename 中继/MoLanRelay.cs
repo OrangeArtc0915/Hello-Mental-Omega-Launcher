@@ -48,7 +48,7 @@ namespace MoLanRelay
         // 每次改动都改这个号：日志开头的 "MoLanRelay vX" 就是它。
         // 三台机器版本不一致会导致"有的能收不能发"这类诡异现象，先看这个号。
         // 语义化版本 vX.Y.Z，主菜单右下角显示的也是它。
-        public const string Version = "0.18.0";
+        public const string Version = "0.19.0";
         const int MaxPeers = 8;
 
         class Peer
@@ -133,6 +133,7 @@ namespace MoLanRelay
 
                 SnapshotMatch(key);
                 try { AcOnGameStart(key); } catch (Exception ex) { Log("anticheat: 启动监控失败: " + ex.Message); }
+                try { BanOnGameStart(); } catch (Exception ex) { Log("ban: 标记清理失败: " + ex.Message); }
             }
             catch (Exception ex)
             {
@@ -1665,6 +1666,9 @@ namespace MoLanRelay
 
             // 底部「快捷语」按钮与面板
             try { QuickPanelTick(lobby); } catch { }
+
+            // ban 阵营：按钮、投票面板、禁用限制与等待开局提示
+            try { BanTick(lobby); } catch (Exception ex) { Log("ban tick error: " + ex.Message); }
 
             // 客机进房自动勾上「准备」；有人重名时提示一次
             try { AutoReadyTick(lobby); } catch { }
@@ -5190,6 +5194,18 @@ namespace MoLanRelay
 
             try
             {
+                // ban 阵营还没投完（或平票还没裁决）：先按住 LAUNCH，并在聊天区提示
+                if (lobby != null && (banPhase == BanPhase.Voting || banPhase == BanPhase.TieBreak))
+                {
+                    BroadcastChat(lobby, "【ban阵营】投票还没结束，请先完成 ban 投票再点击「开始游戏」。");
+                    Log("ban: 拦截开始游戏（phase=" + banPhase + "）");
+                    return true;
+                }
+            }
+            catch { }
+
+            try
+            {
                 if (lobby == null) return false;
                 AcRefreshSessionLock();
                 // 开赛前检查关掉且反作弊也没开：直接放行；反作弊开启时即使其它开关关着也要校验
@@ -6325,6 +6341,18 @@ namespace MoLanRelay
                 {
                     // 房主拒绝加入：把原因显示出来，别让玩家以为是自己掉线
                     if (!mine) OnDeny(lobby, b64);
+                    return;
+                }
+                else if (kind == BanStateKind)
+                {
+                    // 房主广播 ban 阵营完整状态；客机照此刷新面板与禁用限制
+                    if (!IsHostOf(lobby) && !mine) BanOnState(lobby, b64);
+                    return;
+                }
+                else if (kind == BanVoteKind)
+                {
+                    // 客机投票 → 房主；房主校验当前投票人后记票并广播新状态
+                    if (IsHostOf(lobby) && !mine) BanHostApplyVoteFromClient(lobby, from, b64);
                     return;
                 }
                 else return;
@@ -7849,7 +7877,7 @@ namespace MoLanRelay
                 SetMember(btn, "Name", "btnMoQuickText");
                 SetMember(btn, "Text", "快捷语");
                 CopyButtonLook(GetMember(lobby, "btnLockGame") ?? GetMember(lobby, "btnLaunchGame"), btn);
-                SetMember(btn, "X", 380);
+                SetMember(btn, "X", 457);   // 让开「锁定房间」右侧新增的 ban阵营按钮
                 SetMember(btn, "Y", 678);
                 SetMember(btn, "Width", 80);
                 SetMember(btn, "Height", 23);
@@ -8026,6 +8054,1515 @@ namespace MoLanRelay
         }
 
         static void QuickGuiClose(object sender, EventArgs e) { CloseQuickTextGui(); }
+
+        // ==================================================================
+        // ban 阵营（房主发起，真人玩家轮流投票，票数最高前 N 个禁用）
+        //
+        // 流程：
+        //   1. 房主在「锁定房间」右侧点「ban阵营」→ 弹窗询问是否开启
+        //      · 否：本局按原版流程（聊天区提示一句），不发任何帧
+        //      · 是：房主选择本局禁用 1 / 2 / 3 个 → 真人玩家按顺序轮流在面板投票
+        //   2. 每人一票、可重复投同一阵营；全部投完后票数最高的前 N 个禁用
+        //      · 最后名额出现平票时由房主在面板里点选决定
+        //   3. 禁用立即生效：真人玩家和 AI 都不能选，随机（含「任一XX」）也不会抽到
+        //   4. 投完后在聊天区提示「等待房主点击『开始游戏』」；
+        //      未投完时房主点开始会被拦下并在聊天区提示
+        //
+        // 禁用粒度：12 个子阵营（美国…最后堡垒），每 3 个属于一个大阵营
+        // （盟军 / 苏联 / 厄普西隆 / 焚风）。禁大阵营占 1 个名额，并连带禁用它的
+        // 3 个子阵营；禁单个子阵营只占 1 个名额。
+        //
+        // 实现：把被禁的子阵营索引临时放进当前 GameMode.DisallowedPlayerSides，
+        // 客户端原有的 CheckDisallowedSides / RandomizeSide 就会负责置灰、自动改选、
+        // 随机排除与开局校验；换图/换模式后中继每帧重新贴回去，并额外检查房主侧越界选择。
+        // ==================================================================
+
+        const string BanStateKind = "BANST";
+        const string BanVoteKind = "BANVT";
+
+        enum BanPhase { None = 0, Voting = 1, TieBreak = 2, Resolved = 3 }
+
+        static readonly string[] BanMajorNames = { "盟军", "苏联", "厄普西隆", "焚风" };
+        static readonly string[] BanDefaultSubNames =
+        {
+            "美国", "欧洲联盟", "太平洋阵线", "苏俄", "拉丁同盟", "中国",
+            "心灵军团", "天蝎组织", "总部守卫", "狂鲨先锋", "科洛尼亚侧翼", "最后堡垒"
+        };
+
+        static object banLobby;
+        static BanPhase banPhase = BanPhase.None;
+        static int banSlots = 1;
+        static readonly List<string> banOrder = new List<string>();
+        static int banCurrentIndex = 0;
+        static readonly Dictionary<string, int> banVotes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        static readonly List<string> banPicked = new List<string>();
+        static readonly List<string> banTieKeys = new List<string>();
+        static int banTieNeed = 0;
+        static int banRev = 0;
+        static bool banSetupOpen;
+        static bool banVoteSending;
+        static bool banClearPending;
+        static DateTime banClearAfter = DateTime.MinValue;
+        static bool banPanelRefreshPending;
+
+        static string[] banSubNameCache;
+        static object banSubNameLobby;
+
+        static object banAppliedGameMode;
+        static readonly List<int> banAppliedAdded = new List<int>();
+        static readonly bool[] banAppliedSubs = new bool[12];
+        static object banButton, banButtonLobby;
+        static DateTime lastBanBtnCheck = DateTime.MinValue;
+
+        static object banPanel, banList, banTitle, banHint, banStatus, banPanelLobby;
+        static object banBtn1, banBtn2, banBtn3, banBtnSetupCancel;
+        static object banBtnVote, banBtnPick, banBtnCancel, banBtnClose;
+        static readonly List<string> banRowKeys = new List<string>();
+
+        static object banDialogLobby, banDialogBox;
+        static string banDialogMode = "";
+
+        static bool BanIsMajorKey(string key)
+            => key != null && key.Length == 2 && key[0] == 'M' && key[1] >= '0' && key[1] <= '3';
+
+        static int BanMajorIndex(string key) => key[1] - '0';
+
+        static bool BanTryParseSubKey(string key, out int index)
+        {
+            index = -1;
+            if (string.IsNullOrEmpty(key) || key[0] != 'S') return false;
+            return int.TryParse(key.Substring(1), out index) && index >= 0 && index < 12;
+        }
+
+        static bool BanIsKnownKey(string key)
+        {
+            if (string.IsNullOrEmpty(key) || key.Length < 2) return false;
+            if (BanIsMajorKey(key)) return true;
+            int idx;
+            return BanTryParseSubKey(key, out idx);
+        }
+
+        static int BanKeySortIndex(string key)
+        {
+            if (BanIsMajorKey(key)) return BanMajorIndex(key);
+            int si;
+            if (BanTryParseSubKey(key, out si)) return 4 + si;
+            return 99;
+        }
+
+        static string BanSubName(object lobby, int index)
+        {
+            if (!ReferenceEquals(banSubNameLobby, lobby) || banSubNameCache == null)
+            {
+                string[] names = (string[])BanDefaultSubNames.Clone();
+                try
+                {
+                    Array arr = GetMember(lobby, "ddPlayerSides") as Array;
+                    object dd = arr != null && arr.Length > 0 ? arr.GetValue(0) : null;
+                    IList items = dd == null ? null : GetMember(dd, "Items") as IList;
+                    int rsc = GetInt(lobby, "RandomSelectorCount", 5);
+                    if (items != null)
+                    {
+                        for (int i = 0; i < 12; i++)
+                        {
+                            int at = rsc + i;
+                            if (at >= items.Count) break;
+                            object item = items[at];
+                            object tag = item == null ? null : GetMember(item, "Tag");
+                            string name = Convert.ToString(tag);
+                            if (!string.IsNullOrEmpty(name)) names[i] = name;
+                        }
+                    }
+                }
+                catch { }
+                banSubNameCache = names;
+                banSubNameLobby = lobby;
+            }
+            return index >= 0 && index < 12 ? banSubNameCache[index] : ("S" + index);
+        }
+
+        static string BanKeyName(object lobby, string key)
+        {
+            if (BanIsMajorKey(key)) return BanMajorNames[BanMajorIndex(key)];
+            int si;
+            if (BanTryParseSubKey(key, out si)) return BanSubName(lobby, si);
+            return key ?? "";
+        }
+
+        static void BanBroadcastChat(object lobby, string text)
+        {
+            if (lobby == null || string.IsNullOrEmpty(text)) return;
+            BroadcastChat(lobby, "【ban阵营】" + text);
+        }
+
+        static void BanSetVis(object o, bool visible)
+        {
+            if (o != null) { try { SetMember(o, "Visible", visible); } catch { } }
+        }
+
+        static void BanSetEnabled(object o, bool enabled)
+        {
+            if (o != null) { try { SetMember(o, "Enabled", enabled); } catch { } }
+        }
+
+        static void BanSetText(object o, string text)
+        {
+            if (o != null) { try { SetMember(o, "Text", text ?? ""); } catch { } }
+        }
+
+        static List<string> BanParseKeyCsv(string csv)
+        {
+            List<string> result = new List<string>();
+            if (string.IsNullOrEmpty(csv)) return result;
+            string[] parts = csv.Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string key = (parts[i] ?? "").Trim();
+                if (BanIsKnownKey(key) && result.IndexOf(key) < 0) result.Add(key);
+            }
+            return result;
+        }
+
+        static string BanSubsText(bool[] subs)
+        {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 12; i++)
+            {
+                if (i >= subs.Length || !subs[i]) continue;
+                if (sb.Length > 0) sb.Append(',');
+                sb.Append("S").Append(i);
+            }
+            return sb.Length == 0 ? "无" : sb.ToString();
+        }
+
+        static bool BanSameSubs(bool[] a, bool[] b)
+        {
+            for (int i = 0; i < 12; i++)
+            {
+                bool av = a != null && i < a.Length && a[i];
+                bool bv = b != null && i < b.Length && b[i];
+                if (av != bv) return false;
+            }
+            return true;
+        }
+
+        static void BanEnsureLobby(object lobby)
+        {
+            if (lobby == null) return;
+            if (ReferenceEquals(banLobby, lobby)) return;
+
+            BanRemoveAppliedDisallowed();
+            banLobby = lobby;
+            banPhase = BanPhase.None;
+            banSlots = 1;
+            banOrder.Clear();
+            banCurrentIndex = 0;
+            banVotes.Clear();
+            banPicked.Clear();
+            banTieKeys.Clear();
+            banTieNeed = 0;
+            banRev++;
+            banSetupOpen = false;
+            banVoteSending = false;
+            banClearPending = false;
+            banClearAfter = DateTime.MinValue;
+            banPanelRefreshPending = true;
+            banSubNameCache = null;
+            banSubNameLobby = null;
+            banPanel = null;
+            banList = null;
+            banTitle = null;
+            banHint = null;
+            banStatus = null;
+            banPanelLobby = lobby;
+            banBtn1 = banBtn2 = banBtn3 = banBtnSetupCancel = null;
+            banBtnVote = banBtnPick = banBtnCancel = banBtnClose = null;
+            banRowKeys.Clear();
+            banDialogLobby = null;
+            banDialogBox = null;
+            banDialogMode = "";
+            banButton = null;
+            banButtonLobby = lobby;
+            lastBanBtnCheck = DateTime.MinValue;
+            Array.Clear(banAppliedSubs, 0, banAppliedSubs.Length);
+        }
+
+        static void BanRemoveAppliedDisallowed()
+        {
+            try
+            {
+                if (banAppliedGameMode != null)
+                {
+                    IList list = GetMember(banAppliedGameMode, "DisallowedPlayerSides") as IList;
+                    if (list != null)
+                    {
+                        for (int i = 0; i < banAppliedAdded.Count; i++)
+                        {
+                            int idx = banAppliedAdded[i];
+                            while (list.Contains(idx)) list.Remove(idx);
+                        }
+                    }
+                }
+            }
+            catch { }
+            banAppliedAdded.Clear();
+            banAppliedGameMode = null;
+        }
+
+        static bool[] BanComputeSubs()
+        {
+            bool[] b = new bool[12];
+            if (banPhase != BanPhase.Resolved) return b;
+            for (int i = 0; i < banPicked.Count; i++)
+            {
+                string key = banPicked[i];
+                if (BanIsMajorKey(key))
+                {
+                    int m = BanMajorIndex(key);
+                    for (int k = m * 3; k < m * 3 + 3 && k < 12; k++) b[k] = true;
+                }
+                else
+                {
+                    int si;
+                    if (BanTryParseSubKey(key, out si)) b[si] = true;
+                }
+            }
+            return b;
+        }
+
+        static bool BanSyncGameModeList(object lobby, bool[] banned)
+        {
+            object gm = GetMember(lobby, "GameMode");
+            if (gm == null) return false;
+            bool gmChanged = !ReferenceEquals(banAppliedGameMode, gm);
+            if (gmChanged)
+            {
+                BanRemoveAppliedDisallowed();
+                banAppliedGameMode = gm;
+            }
+            IList list = GetMember(gm, "DisallowedPlayerSides") as IList;
+            if (list == null) return false;
+
+            bool changed = false;
+            for (int i = 0; i < banAppliedAdded.Count; i++)
+            {
+                int idx = banAppliedAdded[i];
+                if (list.Contains(idx)) { list.Remove(idx); changed = true; }
+            }
+            banAppliedAdded.Clear();
+
+            for (int i = 0; i < 12 && i < banned.Length; i++)
+            {
+                if (!banned[i]) continue;
+                if (list.Contains(i)) continue;      // 地图/模式本来就禁了这个子阵营
+                list.Add(i);
+                banAppliedAdded.Add(i);
+                changed = true;
+            }
+            return changed || gmChanged;
+        }
+
+        static void BanApplyRestrictions(object lobby, bool forceUi)
+        {
+            if (lobby == null) return;
+            try
+            {
+                object gm = GetMember(lobby, "GameMode");
+                if (gm == null) return;              // 还没选地图/模式，等选好后 Tick 再应用
+                if (GetMember(lobby, "ddPlayerSides") == null) return;
+
+                bool[] desired = BanComputeSubs();
+                bool bannedChanged = !BanSameSubs(desired, banAppliedSubs);
+                bool gmChanged = !ReferenceEquals(banAppliedGameMode, gm);
+                if (!bannedChanged && !gmChanged && !forceUi) return;
+
+                bool listChanged = BanSyncGameModeList(lobby, desired);
+                Array.Copy(desired, banAppliedSubs, 12);
+
+                if (!listChanged && !bannedChanged && !forceUi) return;
+
+                // 先按禁用列表改 pInfo（被禁阵营的玩家改为默认/随机），再刷 UI 把结果写回下拉框；
+                // CopyPlayerDataToUI 自己末尾也会调一次 CheckDisallowedSides，所以刷两遍确保
+                // 下拉框最终显示的是被纠正后的阵营，而不是旧的被禁阵营。
+                try { CallMethod(lobby, "CheckDisallowedSides"); } catch { }
+                try { CallMethod(lobby, "CopyPlayerDataToUI"); } catch { }
+                try { CallMethod(lobby, "CopyPlayerDataToUI"); } catch { }
+                if (IsHostOf(lobby))
+                {
+                    try { CallMethod(lobby, "BroadcastPlayerOptions"); } catch { }
+                }
+                Log("ban: 已同步禁用阵营 " + BanSubsText(desired));
+            }
+            catch (Exception ex) { Log("ban: 应用禁用失败: " + ex.Message); }
+        }
+
+        static bool BanIsSideBlocked(object lobby, int sideId, bool[] banned)
+        {
+            int rsc = GetInt(lobby, "RandomSelectorCount", 5);
+            int sc = GetInt(lobby, "SideCount", 12);
+            if (sideId >= rsc && sideId < rsc + sc)
+            {
+                int si = sideId - rsc;
+                return si >= 0 && si < 12 && banned[si];
+            }
+            if (sideId >= 1 && sideId < rsc)
+            {
+                try
+                {
+                    IList sel = GetMember(lobby, "RandomSelectors") as IList;
+                    if (sel != null && sideId - 1 < sel.Count)
+                    {
+                        int[] arr = sel[sideId - 1] as int[];
+                        if (arr != null && arr.Length > 0)
+                        {
+                            bool anyAllowed = false;
+                            for (int i = 0; i < arr.Length; i++)
+                            {
+                                int si = arr[i];
+                                if (si < 0 || si >= 12 || !banned[si]) { anyAllowed = true; break; }
+                            }
+                            return !anyAllowed;
+                        }
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        static void BanEnforceHostSides(object lobby)
+        {
+            if (lobby == null || !IsHostOf(lobby) || banPhase != BanPhase.Resolved) return;
+            bool[] banned = BanComputeSubs();
+            bool any = false;
+            for (int i = 0; i < 12; i++) if (banned[i]) { any = true; break; }
+            if (!any) return;
+
+            try
+            {
+                bool changed = false;
+                string[] lists = { "Players", "AIPlayers" };
+                for (int li = 0; li < lists.Length; li++)
+                {
+                    IList list = GetMember(lobby, lists[li]) as IList;
+                    if (list == null) continue;
+                    object[] arr = new object[list.Count];
+                    try { list.CopyTo(arr, 0); } catch { continue; }
+                    for (int i = 0; i < arr.Length; i++)
+                    {
+                        object pInfo = arr[i];
+                        if (pInfo == null) continue;
+                        int side = GetInt(pInfo, "SideId", 0);
+                        if (!BanIsSideBlocked(lobby, side, banned)) continue;
+                        if (SetMember(pInfo, "SideId", 0))
+                        {
+                            changed = true;
+                            Log("ban: 房主兜底纠正被禁阵营选择 -> 随机");
+                        }
+                    }
+                }
+                if (changed)
+                {
+                    try { CallMethod(lobby, "CopyPlayerDataToUI"); } catch { }
+                    try { CallMethod(lobby, "BroadcastPlayerOptions"); } catch { }
+                }
+            }
+            catch (Exception ex) { Log("ban: 兜底纠正失败: " + ex.Message); }
+        }
+
+        static bool BanPlayerExists(object lobby, string name)
+        {
+            try
+            {
+                IList list = GetMember(lobby, "Players") as IList;
+                if (list == null) return false;
+                object[] arr = new object[list.Count];
+                try { list.CopyTo(arr, 0); } catch { return false; }
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    LANPlayerInfo lp = arr[i] as LANPlayerInfo;
+                    if (lp != null && SameName(Clean(lp.Name), name)) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        static void BanHostCheckVoterAlive(object lobby)
+        {
+            if (lobby == null || !IsHostOf(lobby) || banPhase != BanPhase.Voting) return;
+            if (banCurrentIndex < 0 || banCurrentIndex >= banOrder.Count) return;
+            if (BanPlayerExists(lobby, banOrder[banCurrentIndex])) return;
+
+            while (banCurrentIndex < banOrder.Count && !BanPlayerExists(lobby, banOrder[banCurrentIndex]))
+            {
+                string gone = banOrder[banCurrentIndex];
+                Log("ban: 投票人已离开，跳过 " + gone);
+                BanBroadcastChat(lobby, gone + " 已离开，跳过其投票。");
+                banCurrentIndex++;
+            }
+            if (banCurrentIndex >= banOrder.Count)
+            {
+                BanHostResolveStep(lobby);
+            }
+            else
+            {
+                BanHostPublish(lobby, false);
+                BanBroadcastChat(lobby, "轮到 " + banOrder[banCurrentIndex] + " 投票（" + (banCurrentIndex + 1) + "/" + banOrder.Count + "）。");
+            }
+        }
+
+        static void BanPickedState(out bool[] subs, out bool[] majors)
+        {
+            subs = new bool[12];
+            majors = new bool[4];
+            for (int i = 0; i < banPicked.Count; i++)
+            {
+                string key = banPicked[i];
+                if (BanIsMajorKey(key))
+                {
+                    int m = BanMajorIndex(key);
+                    majors[m] = true;
+                    for (int k = m * 3; k < m * 3 + 3 && k < 12; k++) subs[k] = true;
+                }
+                else
+                {
+                    int si;
+                    if (BanTryParseSubKey(key, out si)) subs[si] = true;
+                }
+            }
+        }
+
+        static bool BanKeyCovered(string key)
+        {
+            bool[] subs, majors;
+            BanPickedState(out subs, out majors);
+            if (BanIsMajorKey(key))
+            {
+                int m = BanMajorIndex(key);
+                if (majors[m]) return true;
+                return subs[m * 3] && subs[m * 3 + 1] && subs[m * 3 + 2];
+            }
+            int si;
+            if (BanTryParseSubKey(key, out si)) return subs[si];
+            return true;
+        }
+
+        static bool BanPickKey(string key)
+        {
+            if (BanKeyCovered(key)) return false;
+            banPicked.Add(key);
+            return true;
+        }
+
+        static string BanPickedSummary(object lobby)
+        {
+            if (banPicked.Count == 0) return "";
+            List<string> parts = new List<string>();
+            for (int i = 0; i < banPicked.Count; i++)
+            {
+                string key = banPicked[i];
+                if (BanIsMajorKey(key)) parts.Add(BanMajorNames[BanMajorIndex(key)] + "（大阵营）");
+                else
+                {
+                    int si;
+                    if (BanTryParseSubKey(key, out si)) parts.Add(BanSubName(lobby, si));
+                    else parts.Add(key);
+                }
+            }
+            return string.Join("、", parts.ToArray());
+        }
+
+        static string BanEncodeState()
+        {
+            List<string> lines = new List<string>();
+            lines.Add("rev=" + banRev);
+            lines.Add("phase=" + ((int)banPhase).ToString());
+            lines.Add("slots=" + banSlots);
+            lines.Add("cur=" + banCurrentIndex);
+            lines.Add("order=" + string.Join("\u0002", banOrder.ToArray()));
+            StringBuilder votes = new StringBuilder();
+            foreach (KeyValuePair<string, int> kv in banVotes)
+            {
+                if (kv.Value <= 0) continue;
+                if (votes.Length > 0) votes.Append(',');
+                votes.Append(kv.Key).Append(':').Append(kv.Value);
+            }
+            lines.Add("votes=" + votes.ToString());
+            lines.Add("picked=" + string.Join(",", banPicked.ToArray()));
+            lines.Add("tie=" + string.Join(",", banTieKeys.ToArray()));
+            lines.Add("tieneed=" + banTieNeed);
+            return AcEncodeLines(lines);
+        }
+
+        static void BanOnState(object lobby, string b64)
+        {
+            try
+            {
+                BanEnsureLobby(lobby);
+                List<string> lines = AcDecodeLines(b64);
+                if (lines.Count == 0) return;
+
+                BanPhase phase = BanPhase.None;
+                int pv;
+                if (int.TryParse(AcGet(lines, "phase"), out pv) && pv >= 0 && pv <= 3) phase = (BanPhase)pv;
+                int slots;
+                if (!int.TryParse(AcGet(lines, "slots"), out slots)) slots = 1;
+                if (slots < 1) slots = 1;
+                if (slots > 3) slots = 3;
+                int cur;
+                int.TryParse(AcGet(lines, "cur"), out cur);
+
+                List<string> order = new List<string>();
+                string os = AcGet(lines, "order");
+                if (!string.IsNullOrEmpty(os))
+                {
+                    string[] op = os.Split(new char[] { '\u0002' });
+                    for (int i = 0; i < op.Length; i++)
+                    {
+                        string part = (op[i] ?? "").Trim();
+                        if (part.Length > 0) order.Add(part);
+                    }
+                }
+
+                Dictionary<string, int> votes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                string vs = AcGet(lines, "votes");
+                if (!string.IsNullOrEmpty(vs))
+                {
+                    string[] vp = vs.Split(',');
+                    for (int i = 0; i < vp.Length; i++)
+                    {
+                        string item = vp[i] ?? "";
+                        int ci = item.LastIndexOf(':');
+                        if (ci <= 0) continue;
+                        string key = item.Substring(0, ci).Trim();
+                        int cnt;
+                        if (!BanIsKnownKey(key)) continue;
+                        if (int.TryParse(item.Substring(ci + 1), out cnt) && cnt > 0) votes[key] = cnt;
+                    }
+                }
+
+                List<string> picked = BanParseKeyCsv(AcGet(lines, "picked"));
+                List<string> tie = BanParseKeyCsv(AcGet(lines, "tie"));
+                int need;
+                int.TryParse(AcGet(lines, "tieneed"), out need);
+
+                banPhase = phase;
+                banSlots = slots;
+                banOrder.Clear();
+                banOrder.AddRange(order);
+                banCurrentIndex = cur;
+                banVotes.Clear();
+                foreach (KeyValuePair<string, int> kv in votes) banVotes[kv.Key] = kv.Value;
+                banPicked.Clear();
+                banPicked.AddRange(picked);
+                banTieKeys.Clear();
+                banTieKeys.AddRange(tie);
+                banTieNeed = need;
+                banVoteSending = false;
+                banSetupOpen = false;
+                banRev++;
+                BanApplyRestrictions(lobby, false);
+                banPanelRefreshPending = true;
+                bool myTurn = banPhase == BanPhase.Voting && banCurrentIndex >= 0 &&
+                              banCurrentIndex < banOrder.Count &&
+                              SameName(banOrder[banCurrentIndex], MyPlayerName());
+                if (banPhase == BanPhase.None) BanHidePanel();
+                else if (myTurn) BanShowPanel(lobby);
+                else if (banPhase == BanPhase.Resolved && !IsHostOf(lobby)) BanHidePanel();
+                BanRefreshPanel(lobby);
+                Log("ban: 收到房主状态 phase=" + banPhase + " slots=" + banSlots + " cur=" + banCurrentIndex
+                    + " picked=" + string.Join(",", banPicked.ToArray()));
+            }
+            catch (Exception ex) { Log("ban: 处理状态失败: " + ex.Message); }
+        }
+
+        static void BanHostPublish(object lobby, bool unused)
+        {
+            try
+            {
+                if (lobby == null) return;
+                banRev++;
+                SendCtrlToPeers(lobby, CtrlFrame(BanStateKind, BanEncodeState()));
+                BanApplyRestrictions(lobby, false);
+                banPanelRefreshPending = true;
+                BanRefreshPanel(lobby);
+            }
+            catch (Exception ex) { Log("ban: 广播状态失败: " + ex.Message); }
+        }
+
+        static void BanHostApplyVoteFromClient(object lobby, string from, string payload)
+        {
+            BanEnsureLobby(lobby);
+            if (lobby == null || !IsHostOf(lobby) || banPhase != BanPhase.Voting) return;
+            string key = (payload ?? "").Trim();
+            if (!BanIsKnownKey(key)) { Log("ban: 收到非法投票 " + key); return; }
+            if (banCurrentIndex < 0 || banCurrentIndex >= banOrder.Count) return;
+            string expected = banOrder[banCurrentIndex];
+            if (!SameName(Clean(from), expected))
+            {
+                Log("ban: 忽略非当前投票人的票 from=" + from + " expected=" + expected);
+                return;
+            }
+            BanHostApplyVote(lobby, expected, key);
+        }
+
+        static void BanHostApplyVote(object lobby, string voterName, string key)
+        {
+            if (lobby == null || banPhase != BanPhase.Voting) return;
+            if (banCurrentIndex < 0 || banCurrentIndex >= banOrder.Count) return;
+            if (!BanIsKnownKey(key)) return;
+
+            int count;
+            if (!banVotes.TryGetValue(key, out count)) count = 0;
+            count++;
+            banVotes[key] = count;
+            string voter = banOrder[banCurrentIndex];
+            banCurrentIndex++;
+            Log("ban: " + voter + " 投票 " + key + "（" + count + " 票）");
+            BanBroadcastChat(lobby, voter + " 投票禁用：" + BanKeyName(lobby, key) + "（当前 " + count + " 票）");
+
+            if (banCurrentIndex >= banOrder.Count)
+            {
+                BanHostResolveStep(lobby);
+                return;
+            }
+
+            BanHostPublish(lobby, false);
+            string next = banOrder[banCurrentIndex];
+            BanBroadcastChat(lobby, "轮到 " + next + " 投票（" + (banCurrentIndex + 1) + "/" + banOrder.Count + "）。");
+            if (IsHostOf(lobby) && SameName(next, MyPlayerName())) BanShowPanel(lobby);
+        }
+
+        static void BanHostResolveStep(object lobby)
+        {
+            try
+            {
+                if (lobby == null || banPhase == BanPhase.None) return;
+                int remaining = banSlots - banPicked.Count;
+                List<string> cand = new List<string>();
+                foreach (KeyValuePair<string, int> kv in banVotes)
+                {
+                    if (kv.Value <= 0) continue;
+                    if (!BanIsKnownKey(kv.Key)) continue;
+                    if (banPicked.Contains(kv.Key)) continue;
+                    if (BanKeyCovered(kv.Key)) continue;
+                    cand.Add(kv.Key);
+                }
+                if (remaining <= 0 || cand.Count == 0)
+                {
+                    BanHostFinalize(lobby);
+                    return;
+                }
+
+                cand.Sort(delegate(string a, string b)
+                {
+                    int ca = banVotes.ContainsKey(a) ? banVotes[a] : 0;
+                    int cb = banVotes.ContainsKey(b) ? banVotes[b] : 0;
+                    if (ca != cb) return cb.CompareTo(ca);
+                    return BanKeySortIndex(a).CompareTo(BanKeySortIndex(b));
+                });
+
+                int maxVotes = banVotes.ContainsKey(cand[0]) ? banVotes[cand[0]] : 0;
+                List<string> group = new List<string>();
+                for (int i = 0; i < cand.Count; i++)
+                {
+                    int c = banVotes.ContainsKey(cand[i]) ? banVotes[cand[i]] : 0;
+                    if (c == maxVotes) group.Add(cand[i]);
+                }
+
+                if (group.Count <= remaining)
+                {
+                    bool pickedAny = false;
+                    for (int i = 0; i < group.Count; i++)
+                    {
+                        if (banPicked.Count >= banSlots) break;
+                        if (BanPickKey(group[i])) pickedAny = true;
+                    }
+                    if (pickedAny)
+                    {
+                        BanHostResolveStep(lobby);
+                        return;
+                    }
+                    BanHostFinalize(lobby);
+                    return;
+                }
+
+                banPhase = BanPhase.TieBreak;
+                banTieKeys.Clear();
+                banTieKeys.AddRange(group);
+                banTieNeed = remaining;
+                BanHostPublish(lobby, false);
+                BanShowPanel(lobby);
+                StringBuilder names = new StringBuilder();
+                for (int i = 0; i < group.Count; i++)
+                {
+                    if (i > 0) names.Append("、");
+                    names.Append(BanKeyName(lobby, group[i])).Append("（").Append(maxVotes).Append("票）");
+                }
+                BanBroadcastChat(lobby, "投票结束，票数相同：" + names + "。请房主在 ban 面板中决定还需禁用的 " + remaining + " 个阵营。");
+                BanRefreshPanel(lobby);
+            }
+            catch (Exception ex) { Log("ban: 结算失败: " + ex.Message); }
+        }
+
+        static void BanHostFinalize(object lobby)
+        {
+            if (lobby == null) return;
+            banPhase = BanPhase.Resolved;
+            banTieKeys.Clear();
+            banTieNeed = 0;
+            BanHostPublish(lobby, false);
+            BanShowPanel(lobby);
+            string summary = BanPickedSummary(lobby);
+            string msg = banPicked.Count == 0
+                ? "ban 投票结束，本局没有禁用任何阵营。等待房主点击「开始游戏」。"
+                : "ban 投票结束，本局禁用：" + summary + "。等待房主点击「开始游戏」。";
+            BanBroadcastChat(lobby, msg);
+        }
+
+        static void BanHostResetState(object lobby, bool broadcast, string chatText)
+        {
+            if (lobby == null) return;
+            BanEnsureLobby(lobby);
+            banPhase = BanPhase.None;
+            banSlots = 1;
+            banOrder.Clear();
+            banCurrentIndex = 0;
+            banVotes.Clear();
+            banPicked.Clear();
+            banTieKeys.Clear();
+            banTieNeed = 0;
+            banSetupOpen = false;
+            banVoteSending = false;
+            banRev++;
+            BanApplyRestrictions(lobby, true);
+            if (broadcast)
+            {
+                try { SendCtrlToPeers(lobby, CtrlFrame(BanStateKind, BanEncodeState())); } catch { }
+            }
+            banPanelRefreshPending = false;
+            BanHidePanel();
+            if (!string.IsNullOrEmpty(chatText)) BanBroadcastChat(lobby, chatText);
+        }
+
+        static void BanLocalResetState(object lobby, bool withUi)
+        {
+            banPhase = BanPhase.None;
+            banSlots = 1;
+            banOrder.Clear();
+            banCurrentIndex = 0;
+            banVotes.Clear();
+            banPicked.Clear();
+            banTieKeys.Clear();
+            banTieNeed = 0;
+            banSetupOpen = false;
+            banVoteSending = false;
+            if (withUi) BanApplyRestrictions(lobby, true);
+            banPanelRefreshPending = false;
+            BanHidePanel();
+        }
+
+        static void BanOnGameStart()
+        {
+            if (banPhase == BanPhase.Resolved)
+            {
+                banClearPending = true;
+                banClearAfter = DateTime.Now.AddSeconds(8);
+                Log("ban: 对局已开始，8 秒后清理本局禁用状态（下一局重新投票）");
+            }
+        }
+
+        static void BanHostStartVote(object lobby, int slots)
+        {
+            if (lobby == null) return;
+            BanEnsureLobby(lobby);
+            banSetupOpen = false;
+            banSlots = Math.Max(1, Math.Min(3, slots));
+            banOrder.Clear();
+            try
+            {
+                IList players = GetMember(lobby, "Players") as IList;
+                if (players != null)
+                {
+                    object[] arr = new object[players.Count];
+                    try { players.CopyTo(arr, 0); } catch { arr = null; }
+                    if (arr != null)
+                    {
+                        for (int i = 0; i < arr.Length; i++)
+                        {
+                            LANPlayerInfo lp = arr[i] as LANPlayerInfo;
+                            if (lp == null) continue;
+                            string n = Clean(lp.Name);
+                            if (n.Length == 0) continue;
+                            bool exists = false;
+                            for (int k = 0; k < banOrder.Count; k++)
+                                if (SameName(banOrder[k], n)) { exists = true; break; }
+                            if (!exists) banOrder.Add(n);
+                        }
+                    }
+                }
+            }
+            catch { }
+            if (banOrder.Count == 0)
+            {
+                string me = Clean(MyPlayerName());
+                if (me.Length > 0) banOrder.Add(me);
+            }
+
+            banCurrentIndex = 0;
+            banVotes.Clear();
+            banPicked.Clear();
+            banTieKeys.Clear();
+            banTieNeed = 0;
+            banVoteSending = false;
+            banPhase = BanPhase.Voting;
+            BanHostPublish(lobby, false);
+            BanShowPanel(lobby);
+
+            BanBroadcastChat(lobby, "ban 阵营功能已开启：本局禁用 " + banSlots + " 个阵营。");
+            StringBuilder ob = new StringBuilder();
+            for (int i = 0; i < banOrder.Count; i++)
+            {
+                if (i > 0) ob.Append(" → ");
+                ob.Append(i + 1).Append('.').Append(banOrder[i]);
+            }
+            BanBroadcastChat(lobby, "投票顺序：" + ob + "；每人一票，可重复投同一阵营。");
+            if (banOrder.Count > 0)
+                BanBroadcastChat(lobby, "轮到 " + banOrder[0] + " 投票，请在 ban 面板中选择一个阵营。");
+        }
+
+        static bool BanShowConfirmDialog(object lobby, string text)
+        {
+            try
+            {
+                if (lobby == null) return false;
+                object wm = GetMember(lobby, "WindowManager");
+                if (wm == null) return false;
+                Type boxType = FindType("ClientGUI.XNAMessageBox");
+                if (boxType == null) return false;
+                MethodInfo showYesNo = null;
+                foreach (MethodInfo mi in boxType.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                {
+                    if (mi.Name == "ShowYesNoDialog" && mi.GetParameters().Length == 3) { showYesNo = mi; break; }
+                }
+                if (showYesNo == null) return false;
+
+                object box = showYesNo.Invoke(null, new object[] { wm, "ban 阵营", text });
+                if (box == null) return false;
+                bool okYes = SetMember(box, "YesClickedAction", MakeBoxAction(boxType, "BanDialogYes"));
+                bool okNo = SetMember(box, "NoClickedAction", MakeBoxAction(boxType, "BanDialogNo"));
+                if (!okYes || !okNo)
+                {
+                    try { CallMethod(box, "Hide"); } catch { }
+                    return false;
+                }
+                banDialogLobby = lobby;
+                banDialogBox = box;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log("ban: 弹确认框失败: " + ex.Message);
+                return false;
+            }
+        }
+
+        static void BanDialogYes(object box)
+        {
+            object lobby = banDialogLobby;
+            banDialogLobby = null;
+            banDialogBox = null;
+            string mode = banDialogMode;
+            banDialogMode = "";
+            if (lobby == null || !IsHostOf(lobby)) return;
+
+            BanEnsureLobby(lobby);
+            if (mode == "reset")
+            {
+                BanHostResetState(lobby, true, "");
+                BanBroadcastChat(lobby, "房主正在重新设置 ban 阵营…");
+            }
+            else
+            {
+                BanBroadcastChat(lobby, "房主已开启 ban 阵营功能，正在选择本局禁用数量…");
+            }
+            BanOpenSetup(lobby);
+        }
+
+        static void BanDialogNo(object box)
+        {
+            object lobby = banDialogLobby;
+            banDialogLobby = null;
+            banDialogBox = null;
+            string mode = banDialogMode;
+            banDialogMode = "";
+            if (lobby == null || !IsHostOf(lobby)) return;
+
+            BanEnsureLobby(lobby);
+            if (mode == "reset")
+            {
+                BanOpenExistingPanel(lobby);
+            }
+            else
+            {
+                BanBroadcastChat(lobby, "房主未开启 ban 阵营，本局按原版流程进行。");
+                BanHidePanel();
+            }
+        }
+
+        static void BanOpenSetup(object lobby)
+        {
+            if (lobby == null) return;
+            BanEnsureLobby(lobby);
+            banSetupOpen = true;
+            BanEnsurePanel(lobby);
+            BanShowPanel(lobby);
+            banPanelRefreshPending = true;
+            BanRefreshPanel(lobby);
+        }
+
+        static void BanOpenExistingPanel(object lobby)
+        {
+            if (lobby == null) return;
+            BanEnsurePanel(lobby);
+            BanShowPanel(lobby);
+            banPanelRefreshPending = true;
+            BanRefreshPanel(lobby);
+        }
+
+        static bool BanIsPanelVisible(object lobby)
+        {
+            if (banPanel == null || !ReferenceEquals(banPanelLobby, lobby)) return false;
+            object v = GetMember(banPanel, "Visible");
+            return v is bool && (bool)v;
+        }
+
+        static void BanShowPanel(object lobby)
+        {
+            if (lobby == null) return;
+            BanEnsurePanel(lobby);
+            if (banPanel == null) return;
+            SetMember(banPanel, "Visible", true);
+        }
+
+        static void BanHidePanel()
+        {
+            if (banPanel != null)
+            {
+                try { SetMember(banPanel, "Visible", false); } catch { }
+            }
+        }
+
+        static void BanButtonClick(object sender, EventArgs e)
+        {
+            try
+            {
+                object lobby = banButtonLobby;
+                if (lobby == null || !IsHostOf(lobby)) return;
+                BanEnsureLobby(lobby);
+                if (banDialogLobby != null) return;
+
+                if (banPhase != BanPhase.None || banSetupOpen)
+                {
+                    if (!BanIsPanelVisible(lobby))
+                    {
+                        BanOpenExistingPanel(lobby);
+                        return;
+                    }
+                    banDialogMode = "reset";
+                    if (!BanShowConfirmDialog(lobby, "本局 ban 阵营已开启，是否重新设置？"))
+                        Notice(lobby, "无法弹出确认框，请先关闭 ban 面板后再试", false);
+                }
+                else
+                {
+                    banDialogMode = "enable";
+                    if (!BanShowConfirmDialog(lobby, "是否开启 ban 阵营功能？"))
+                        BanOpenSetup(lobby);       // 弹窗不可用时退回直接打开设置面板
+                }
+            }
+            catch (Exception ex) { Log("ban: 按钮点击失败: " + ex.Message); }
+        }
+
+        static void BanSetupChoose(int slots)
+        {
+            object lobby = banLobby;
+            if (lobby == null || !IsHostOf(lobby) || !banSetupOpen) return;
+            BanEnsureLobby(lobby);
+            BanHostStartVote(lobby, slots);
+        }
+
+        static void BanSetup1Click(object sender, EventArgs e) { BanSetupChoose(1); }
+        static void BanSetup2Click(object sender, EventArgs e) { BanSetupChoose(2); }
+        static void BanSetup3Click(object sender, EventArgs e) { BanSetupChoose(3); }
+
+        static void BanSetupCancelClick(object sender, EventArgs e)
+        {
+            object lobby = banLobby;
+            if (lobby == null || !IsHostOf(lobby)) return;
+            BanEnsureLobby(lobby);
+            banSetupOpen = false;
+            BanHidePanel();
+            BanBroadcastChat(lobby, "房主取消了 ban 阵营设置，本局按原版流程进行。");
+        }
+
+        static void BanVoteClick(object sender, EventArgs e)
+        {
+            object lobby = banLobby;
+            if (lobby == null) return;
+            BanEnsureLobby(lobby);
+            if (banPhase != BanPhase.Voting || banVoteSending) return;
+            string me = Clean(MyPlayerName());
+            if (banCurrentIndex < 0 || banCurrentIndex >= banOrder.Count ||
+                !SameName(me, banOrder[banCurrentIndex]))
+            {
+                Notice(lobby, "还没轮到你投票", false);
+                return;
+            }
+            int idx = GetInt(banList, "SelectedIndex", -1);
+            if (idx < 0 || idx >= banRowKeys.Count)
+            {
+                Notice(lobby, "请先在列表中选择一个阵营再点「投票」", false);
+                return;
+            }
+            string key = banRowKeys[idx];
+            if (!BanIsKnownKey(key)) return;
+
+            if (IsHostOf(lobby))
+            {
+                BanHostApplyVote(lobby, me, key);
+            }
+            else
+            {
+                banVoteSending = true;
+                SendCtrlTo(lobby, "", CtrlFrame(BanVoteKind, key));
+                Notice(lobby, "已提交投票：" + BanKeyName(lobby, key), true);
+                banPanelRefreshPending = true;
+                BanRefreshPanel(lobby);
+            }
+        }
+
+        static void BanPickClick(object sender, EventArgs e)
+        {
+            object lobby = banLobby;
+            if (lobby == null || !IsHostOf(lobby)) return;
+            BanEnsureLobby(lobby);
+            if (banPhase != BanPhase.TieBreak) return;
+            int idx = GetInt(banList, "SelectedIndex", -1);
+            if (idx < 0 || idx >= banRowKeys.Count)
+            {
+                Notice(lobby, "请先在列表里选择一个平票阵营", false);
+                return;
+            }
+            string key = banRowKeys[idx];
+            if (banTieKeys.IndexOf(key) < 0 || BanKeyCovered(key))
+            {
+                Notice(lobby, "请选择状态为「平票待定」的阵营", false);
+                return;
+            }
+            BanPickKey(key);
+            BanBroadcastChat(lobby, "房主决定禁用：" + BanKeyName(lobby, key) + "。");
+            BanHostResolveStep(lobby);
+        }
+
+        static void BanCancelClick(object sender, EventArgs e)
+        {
+            object lobby = banLobby;
+            if (lobby == null || !IsHostOf(lobby)) return;
+            BanEnsureLobby(lobby);
+            if (banPhase != BanPhase.Voting && banPhase != BanPhase.TieBreak) return;
+            BanHostResetState(lobby, true, "房主取消了本局 ban 阵营投票，本局按原版流程进行。");
+        }
+
+        static void BanCloseClick(object sender, EventArgs e) { BanHidePanel(); }
+
+        static void BanEnsurePanel(object lobby)
+        {
+            if (lobby == null) return;
+            if (banPanel != null && ReferenceEquals(banPanelLobby, lobby)) return;
+            BanBuildPanel(lobby);
+        }
+
+        static object BanAddButton(object parent, object wm, object refBtn, string name, string text,
+                                   int x, int y, int w, int h, string handlerName)
+        {
+            try
+            {
+                Type btnType = FindType("ClientGUI.XNAClientButton");
+                if (btnType == null) return null;
+                object btn = Activator.CreateInstance(btnType, new object[] { wm });
+                SetMember(btn, "Name", name);
+                SetMember(btn, "Text", text);
+                CopyButtonLook(refBtn, btn);
+                SetMember(btn, "X", x);
+                SetMember(btn, "Y", y);
+                SetMember(btn, "Width", w);
+                SetMember(btn, "Height", h);
+                AddChildTo(parent, btn);
+                MethodInfo addClick = btnType.GetMethod("add_LeftClick",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                MethodInfo handler = typeof(Relay).GetMethod(handlerName,
+                    BindingFlags.Static | BindingFlags.NonPublic);
+                if (addClick != null && handler != null)
+                    addClick.Invoke(btn, new object[] { Delegate.CreateDelegate(typeof(EventHandler), handler) });
+                return btn;
+            }
+            catch (Exception ex) { Log("ban: 创建按钮失败(" + name + "): " + ex.Message); return null; }
+        }
+
+        static object BanAddLabel(object wm, Type lblType, object panel, string text, int x, int y)
+        {
+            try
+            {
+                if (lblType == null) return null;
+                object lbl = Activator.CreateInstance(lblType, new object[] { wm });
+                SetMember(lbl, "Text", text);
+                SetMember(lbl, "X", x);
+                SetMember(lbl, "Y", y);
+                AddChildTo(panel, lbl);
+                return lbl;
+            }
+            catch { return null; }
+        }
+
+        static void BanBuildPanel(object lobby)
+        {
+            try
+            {
+                object wm = GetMember(lobby, "WindowManager");
+                Type panelType = FindType("Rampastring.XNAUI.XNAControls.XNAPanel");
+                Type listType = FindType("Rampastring.XNAUI.XNAControls.XNAMultiColumnListBox");
+                Type lblType = FindType("Rampastring.XNAUI.XNAControls.XNALabel")
+                            ?? FindType("ClientGUI.XNALabel");
+                if (wm == null || panelType == null || listType == null)
+                {
+                    Log("ban: 面板缺少控件类型");
+                    return;
+                }
+
+                int W = 760, H = 500;
+                int lw = GetInt(lobby, "Width", 1024), lh = GetInt(lobby, "Height", 720);
+                int X = (lw - W) / 2, Y = (lh - H) / 2;
+                if (X < 0) X = 0;
+                if (Y < 0) Y = 0;
+
+                object panel = Activator.CreateInstance(panelType, new object[] { wm });
+                SetMember(panel, "Name", "panMoBan");
+                SetMember(panel, "X", X);
+                SetMember(panel, "Y", Y);
+                SetMember(panel, "Width", W);
+                SetMember(panel, "Height", H);
+
+                object chat = GetMember(lobby, "lbChatMessages");
+                if (chat != null)
+                {
+                    object bg = GetMember(chat, "BackgroundTexture");
+                    if (bg != null) SetMember(panel, "BackgroundTexture", bg);
+                    object dm = GetMember(chat, "DrawMode");
+                    if (dm != null) SetMember(panel, "DrawMode", dm);
+                }
+                AddChildTo(lobby, panel);
+
+                banTitle = BanAddLabel(wm, lblType, panel, "ban 阵营", 14, 10);
+                banHint = BanAddLabel(wm, lblType, panel, "", 14, 34);
+                banStatus = BanAddLabel(wm, lblType, panel, "", 14, 58);
+
+                object list = Activator.CreateInstance(listType, new object[] { wm });
+                SetMember(list, "Name", "lbMoBan");
+                SetMember(list, "X", 14);
+                SetMember(list, "Y", 84);
+                SetMember(list, "Width", W - 28);
+                SetMember(list, "Height", H - 84 - 54);
+                AddChildTo(panel, list);
+
+                MethodInfo addCol = listType.GetMethod("AddColumn", new Type[] { typeof(string), typeof(int) });
+                if (addCol != null)
+                {
+                    addCol.Invoke(list, new object[] { "阵营", 260 });
+                    addCol.Invoke(list, new object[] { "类型", 80 });
+                    addCol.Invoke(list, new object[] { "票数", 60 });
+                    addCol.Invoke(list, new object[] { "状态", W - 28 - 260 - 80 - 60 - 12 });
+                }
+                banList = list;
+
+                object refBtn = GetMember(lobby, "btnLockGame") ?? GetMember(lobby, "btnLaunchGame");
+                int by = H - 36;
+                banBtn1 = BanAddButton(panel, wm, refBtn, "btnMoBan1", "禁用 1 个", 14, by, 100, 23, "BanSetup1Click");
+                banBtn2 = BanAddButton(panel, wm, refBtn, "btnMoBan2", "禁用 2 个", 122, by, 100, 23, "BanSetup2Click");
+                banBtn3 = BanAddButton(panel, wm, refBtn, "btnMoBan3", "禁用 3 个", 230, by, 100, 23, "BanSetup3Click");
+                banBtnSetupCancel = BanAddButton(panel, wm, refBtn, "btnMoBanSetupCancel", "取消", 338, by, 80, 23, "BanSetupCancelClick");
+
+                banBtnVote = BanAddButton(panel, wm, refBtn, "btnMoBanVote", "投票", 14, by, 100, 23, "BanVoteClick");
+                banBtnPick = BanAddButton(panel, wm, refBtn, "btnMoBanPick", "确定禁用", 122, by, 130, 23, "BanPickClick");
+                banBtnCancel = BanAddButton(panel, wm, refBtn, "btnMoBanCancel", "取消 ban", 260, by, 110, 23, "BanCancelClick");
+                banBtnClose = BanAddButton(panel, wm, refBtn, "btnMoBanClose", "关闭", 378, by, 80, 23, "BanCloseClick");
+
+                SetMember(panel, "Visible", false);
+                banPanel = panel;
+                banPanelLobby = lobby;
+                banPanelRefreshPending = true;
+                Log("ban: 面板已建好");
+            }
+            catch (Exception ex)
+            {
+                Log("ban: 建面板失败: " + ex.Message);
+                banPanel = null;
+            }
+        }
+
+        static string BanCandidateStatus(string key, bool[] subs, bool[] majors, bool tiePhase)
+        {
+            if (BanIsMajorKey(key))
+            {
+                int m = BanMajorIndex(key);
+                if (majors[m]) return "已禁用";
+                if (subs[m * 3] && subs[m * 3 + 1] && subs[m * 3 + 2]) return "已禁用（子阵营全禁）";
+            }
+            else
+            {
+                int si;
+                if (BanTryParseSubKey(key, out si))
+                {
+                    if (majors[si / 3]) return "已禁用（大阵营）";
+                    if (subs[si]) return "已禁用";
+                }
+            }
+            if (tiePhase && banTieKeys.Contains(key)) return "平票待定";
+            return "可选";
+        }
+
+        static void BanRefreshList(object lobby)
+        {
+            if (banList == null) return;
+            try
+            {
+                MethodInfo clear = FindMethod(banList.GetType(), "ClearItems", 0);
+                if (clear != null) clear.Invoke(banList, null);
+                banRowKeys.Clear();
+
+                MethodInfo addItem = banList.GetType().GetMethod("AddItem",
+                    new Type[] { typeof(string[]), typeof(bool) });
+                if (addItem == null) return;
+
+                bool[] subs, majors;
+                BanPickedState(out subs, out majors);
+                bool tiePhase = banPhase == BanPhase.TieBreak;
+
+                for (int m = 0; m < 4; m++)
+                {
+                    string mk = "M" + m;
+                    int mv = banVotes.ContainsKey(mk) ? banVotes[mk] : 0;
+                    string mstatus = BanCandidateStatus(mk, subs, majors, tiePhase);
+                    addItem.Invoke(banList, new object[]
+                    {
+                        new string[] { "【大阵营】" + BanMajorNames[m], "大阵营", mv > 0 ? mv.ToString() : "-", mstatus },
+                        true
+                    });
+                    banRowKeys.Add(mk);
+
+                    for (int si = m * 3; si < m * 3 + 3 && si < 12; si++)
+                    {
+                        string sk = "S" + si;
+                        int sv = banVotes.ContainsKey(sk) ? banVotes[sk] : 0;
+                        string sstatus = BanCandidateStatus(sk, subs, majors, tiePhase);
+                        addItem.Invoke(banList, new object[]
+                        {
+                            new string[] { "　└ " + BanSubName(lobby, si), "子阵营", sv > 0 ? sv.ToString() : "-", sstatus },
+                            true
+                        });
+                        banRowKeys.Add(sk);
+                    }
+                }
+            }
+            catch (Exception ex) { Log("ban: 刷新列表失败: " + ex.Message); }
+        }
+
+        static void BanRefreshPanel(object lobby)
+        {
+            if (lobby == null || !ReferenceEquals(banLobby, lobby)) return;
+            if (!banPanelRefreshPending) return;
+            banPanelRefreshPending = false;
+
+            if (banPanel == null && !banSetupOpen && banPhase == BanPhase.None) return;
+            BanEnsurePanel(lobby);
+            if (banPanel == null) return;
+
+            bool host = IsHostOf(lobby);
+            bool setup = banSetupOpen && host;
+            bool myTurn = banPhase == BanPhase.Voting && banCurrentIndex >= 0 &&
+                          banCurrentIndex < banOrder.Count &&
+                          SameName(banOrder[banCurrentIndex], MyPlayerName());
+
+            BanSetVis(banBtn1, setup);
+            BanSetVis(banBtn2, setup);
+            BanSetVis(banBtn3, setup);
+            BanSetVis(banBtnSetupCancel, setup);
+
+            BanSetVis(banBtnVote, !setup);
+            BanSetVis(banBtnPick, !setup && host && banPhase == BanPhase.TieBreak);
+            BanSetVis(banBtnCancel, !setup && host && (banPhase == BanPhase.Voting || banPhase == BanPhase.TieBreak));
+            // 轮到自己投票时不给关面板（客机没有底部按钮，关了就再也打不开），投完才能关
+            BanSetVis(banBtnClose, !setup && !myTurn);
+            BanSetEnabled(banBtnVote, !setup && banPhase == BanPhase.Voting && myTurn && !banVoteSending);
+            BanSetEnabled(banBtnPick, !setup && host && banPhase == BanPhase.TieBreak);
+            if (banList != null) SetMember(banList, "Visible", !setup);
+
+            if (setup)
+            {
+                BanSetText(banTitle, "ban 阵营");
+                BanSetText(banHint, "是否开启 ban 阵营功能：请选择本局要禁用的阵营数量（1 / 2 / 3 个）");
+                BanSetText(banStatus, "选择后真人玩家按顺序轮流投票；票数最高的前 N 个禁用。");
+            }
+            else
+            {
+                BanSetText(banTitle, banPhase == BanPhase.Resolved ? "ban 阵营（已生效）" : "ban 阵营");
+                string hint = "";
+                string status = "";
+                if (banPhase == BanPhase.Voting)
+                {
+                    string cur = banCurrentIndex >= 0 && banCurrentIndex < banOrder.Count ? banOrder[banCurrentIndex] : "?";
+                    hint = "轮流投票 " + (banCurrentIndex + 1) + "/" + banOrder.Count + "：轮到 " + cur + "｜本局禁用 " + banSlots + " 个";
+                    status = myTurn
+                        ? "轮到你投票：在列表中选择一个阵营，然后点「投票」"
+                        : "等待 " + cur + " 投票……";
+                }
+                else if (banPhase == BanPhase.TieBreak)
+                {
+                    hint = "平票裁决：还需禁用 " + banTieNeed + " 个（请选择状态为「平票待定」的阵营）";
+                    status = host ? "请房主选择平票阵营后点「确定禁用」" : "等待房主裁决平票阵营……";
+                }
+                else if (banPhase == BanPhase.Resolved)
+                {
+                    string sum = BanPickedSummary(lobby);
+                    hint = sum.Length == 0 ? "本局没有禁用任何阵营" : "本局禁用：" + sum;
+                    status = host ? "ban 已生效，可以点击「开始游戏」了" : "等待房主点击「开始游戏」……";
+                }
+                else
+                {
+                    hint = "未开启 ban 阵营";
+                }
+                BanSetText(banHint, hint);
+                BanSetText(banStatus, status);
+            }
+
+            if (!setup) BanRefreshList(lobby);
+        }
+
+        static void BanEnsureButton(object lobby)
+        {
+            try
+            {
+                object lockBtn = GetMember(lobby, "btnLockGame");
+                if (lockBtn == null) return;
+                object wm = GetMember(lobby, "WindowManager");
+                Type btnType = FindType("ClientGUI.XNAClientButton");
+                if (wm == null || btnType == null) return;
+
+                object btn = Activator.CreateInstance(btnType, new object[] { wm });
+                SetMember(btn, "Name", "btnMoBanFaction");
+                SetMember(btn, "Text", "ban阵营");
+                CopyButtonLook(lockBtn, btn);
+                int x = GetInt(lockBtn, "X", 223) + GetInt(lockBtn, "Width", 133) + 5;
+                int y = GetInt(lockBtn, "Y", 678);
+                SetMember(btn, "X", x);
+                SetMember(btn, "Y", y);
+                SetMember(btn, "Width", 88);
+                SetMember(btn, "Height", 23);
+                SetMember(btn, "AdaptiveText", true);
+
+                object parent = GetMember(lockBtn, "Parent") ?? lobby;
+                AddChildTo(parent, btn);
+
+                MethodInfo addClick = btnType.GetMethod("add_LeftClick",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                MethodInfo handler = typeof(Relay).GetMethod("BanButtonClick",
+                    BindingFlags.Static | BindingFlags.NonPublic);
+                if (addClick != null && handler != null)
+                    addClick.Invoke(btn, new object[] { Delegate.CreateDelegate(typeof(EventHandler), handler) });
+
+                banButton = btn;
+                banButtonLobby = lobby;
+                BanPositionButton(lobby);
+                Log("ban: 已在「锁定房间」右侧创建「ban阵营」按钮");
+            }
+            catch (Exception ex)
+            {
+                Log("ban: 创建按钮失败: " + ex.Message);
+                banButton = null;
+            }
+        }
+
+        static void BanPositionButton(object lobby)
+        {
+            if (banButton == null || lobby == null) return;
+            try
+            {
+                object lockBtn = GetMember(lobby, "btnLockGame");
+                if (lockBtn == null) return;
+                int lx = GetInt(lockBtn, "X", -1);
+                int lw = GetInt(lockBtn, "Width", 0);
+                int ly = GetInt(lockBtn, "Y", -1);
+                int lh = GetInt(lockBtn, "Height", 23);
+                if (lx < 0 || ly < 0) return;
+
+                int x = lx + lw + 5;
+                int y = ly;
+                int w = 88;
+                int h = lh > 0 ? lh : 23;
+                if (GetInt(banButton, "X", -1) != x || GetInt(banButton, "Y", -1) != y ||
+                    GetInt(banButton, "Width", -1) != w || GetInt(banButton, "Height", -1) != h)
+                {
+                    SetMember(banButton, "X", x);
+                    SetMember(banButton, "Y", y);
+                    SetMember(banButton, "Width", w);
+                    SetMember(banButton, "Height", h);
+                }
+            }
+            catch { }
+        }
+
+        static void BanButtonTick(object lobby)
+        {
+            if (lobby == null) return;
+            bool host = IsHostOf(lobby);
+            if (banButton != null && ReferenceEquals(banButtonLobby, lobby))
+            {
+                BanSetVis(banButton, host);
+                if (host) BanPositionButton(lobby);
+                return;
+            }
+            if (!host) return;
+            if ((DateTime.Now - lastBanBtnCheck).TotalMilliseconds < 500) return;
+            lastBanBtnCheck = DateTime.Now;
+            BanEnsureButton(lobby);
+        }
+
+        static void BanTick(object lobby)
+        {
+            if (lobby == null) return;
+            try
+            {
+                BanEnsureLobby(lobby);
+
+                if (banClearPending && DateTime.Now >= banClearAfter)
+                {
+                    banClearPending = false;
+                    BanLocalResetState(lobby, true);
+                    if (IsHostOf(lobby))
+                    {
+                        try { SendCtrlToPeers(lobby, CtrlFrame(BanStateKind, BanEncodeState())); } catch { }
+                    }
+                    Log("ban: 已清理上一局的禁用状态");
+                }
+
+                if (IsHostOf(lobby) && banPhase == BanPhase.Voting) BanHostCheckVoterAlive(lobby);
+                BanApplyRestrictions(lobby, false);
+                BanEnforceHostSides(lobby);
+                BanButtonTick(lobby);
+                BanRefreshPanel(lobby);
+            }
+            catch (Exception ex) { Log("ban: tick 失败: " + ex.Message); }
+        }
 
         static void MapSyncTick(object lobby)
         {

@@ -42,7 +42,7 @@
 | 补丁包 | 目标文件 | 作用 |
 |---|---|---|
 | **补丁1-中文输入** | `Resources\Binaries\Windows\MonoGame.Framework.dll` + `Rampastring.XNAUI.dll` | 让客户端窗口能正常用中文输入法：候选框跟随光标、不重复上屏；聊天框组词过程中按回车选词不再被当成「发送」、按 Esc 不再清空整行 |
-| **补丁2-联机** | `Resources\clientdx.exe` / `clientogl.exe` / `clientxna.exe` + `MoLanRelay.dll` | 局域网联机修复（队伍 A/B/C/D、spawn.ini 越界、重复连接、AI 裁剪）+ 底部 IP 直连框 + 游戏内 UDP 中继（配合樱花 Frp 等只开一条 TCP 隧道的场景）+ 局域网踢人 + @ 提醒与 Tab 名字补全 + **地图同步**（房主点按钮才推、客机确认后写入）+ 聊天命令（`/diag` 诊断包、`/sync`）+ 锁房/满员原因提示 + 客机自动准备 + 聊天时间戳 |
+| **补丁2-联机** | `Resources\clientdx.exe` / `clientogl.exe` / `clientxna.exe` + `MoLanRelay.dll` | 局域网联机修复（队伍 A/B/C/D、spawn.ini 越界、重复连接、AI 裁剪）+ 底部 IP 直连框 + 游戏内 UDP 中继（配合樱花 Frp 等只开一条 TCP 隧道的场景）+ 局域网踢人 + @ 提醒与 Tab 名字补全 + **地图同步**（房主点按钮才推、客机确认后写入）+ 聊天命令（`/diag` 诊断包、`/sync`）+ 锁房/满员原因提示 + 客机自动准备 + 聊天时间戳 + **ban 阵营**（房主发起、真人玩家轮流投票禁用 1-3 个阵营，真人与 AI 均不可选） |
 
 两个包改的文件**完全不重叠**，可以各自单独装，也可以都装。
 
