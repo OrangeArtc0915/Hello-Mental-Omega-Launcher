@@ -47,7 +47,7 @@ public sealed class BackupRowItem
     }
 }
 
-/// <summary>实例管理 → 备份管理：创建 / 还原 / 删除整包备份与原版游戏备份。</summary>
+/// <summary>实例管理 → 备份管理：创建 / 备份原版 / 还原 / 删除备份。</summary>
 public partial class PageInstanceBackups : LauncherPage
 {
     private readonly PageAnimator _anim = new("instbackup:");
@@ -109,6 +109,7 @@ public partial class PageInstanceBackups : LauncherPage
             : Loc.T("还没有当前实例：请先把某个实例设为当前实例，再创建备份或还原。");
 
         BtnBackup.IsEnabled = ready;
+        BtnBackupOriginal.IsEnabled = ready;
         BtnRestore.IsEnabled = ready && _selectedBackup is not null;
         BtnDeleteBackup.IsEnabled = _selectedBackup is not null;
     }
@@ -219,6 +220,58 @@ public partial class PageInstanceBackups : LauncherPage
             progress.Finish();
             Log.Error(Loc.F("备份失败：{0}", name), ex);
             ShowNotice(Loc.F("备份失败：{0}", ex.Message), true);
+        }
+    }
+
+    private async void OnBackupOriginalClick(object sender, RoutedEventArgs e)
+    {
+        var instance = InstanceManager.Current;
+        if (instance is null) return;
+
+        var owner = Window.GetWindow(this);
+        var backupPath = BackupService.OriginalBackupPathOf(instance);
+        var kindName = GameKinds.DisplayName(instance.Kind);
+        var overwrite = false;
+
+        if (Directory.Exists(backupPath))
+        {
+            var existing = ChoiceWindow.Ask(owner, Loc.T("原版备份已存在"),
+                Loc.F("已存在「{0}」原版游戏备份：\n{1}", kindName, backupPath),
+                Loc.T("原版备份是按包卸载、恢复原版状态的必要条件；覆盖会删除现有原版备份。"),
+                new ChoiceOption(Loc.T("覆盖"), "overwrite", ButtonTone.Danger),
+                new ChoiceOption(Loc.T("取消"), "cancel"));
+
+            if (existing != "overwrite") return;
+            overwrite = true;
+        }
+
+        var choice = ChoiceWindow.Ask(owner, Loc.T("备份原版"),
+            Loc.F("将把当前实例「{0}」的游戏目录备份为原版游戏：\n{1}", instance.Name, instance.GameDir),
+            Loc.F("请确认该实例当前是原版状态（未安装任何插件包）。类型：{0}\n备份位置：{1}", kindName, backupPath),
+            new ChoiceOption(Loc.T("开始备份"), "backup", ButtonTone.Solid),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (choice != "backup") return;
+
+        var progress = ProgressWindow.Open(owner, Loc.T("备份原版"), Loc.T("正在复制原版游戏文件…"));
+
+        try
+        {
+            var outcome = await Task.Run(() =>
+                BackupService.BackupOriginal(instance, overwrite, progress.Sample, progress.Token));
+
+            progress.Finish();
+
+            if (outcome.Success) Notify(outcome.Message, Loc.T("原版备份完成"), MessageBoxImage.Information);
+            ShowNotice(outcome.Message, !outcome.Success);
+
+            await RefreshBackupsAsync();
+        }
+        catch (Exception ex)
+        {
+            progress.Finish();
+            Log.Error(Loc.T("备份原版失败"), ex);
+            ShowNotice(Loc.F("备份原版失败：{0}", ex.Message), true);
         }
     }
 
