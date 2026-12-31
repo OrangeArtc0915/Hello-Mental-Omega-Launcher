@@ -48,7 +48,7 @@ namespace MoLanRelay
         // 每次改动都改这个号：日志开头的 "MoLanRelay vX" 就是它。
         // 三台机器版本不一致会导致"有的能收不能发"这类诡异现象，先看这个号。
         // 语义化版本 vX.Y.Z，主菜单右下角显示的也是它。
-        public const string Version = "0.19.1";
+        public const string Version = "0.19.2";
         const int MaxPeers = 8;
 
         class Peer
@@ -9211,12 +9211,18 @@ namespace MoLanRelay
                 SetMember(btn, "Name", "btnMoBanFaction");
                 SetMember(btn, "Text", "ban阵营");
                 CopyButtonLook(lockBtn, btn);
-                int x = GetInt(lockBtn, "X", 223) + GetInt(lockBtn, "Width", 133) + 5;
-                int y = GetInt(lockBtn, "Y", 678);
+                // 放在「锁定房间」正上方：底部按钮行右侧是地图名/模式/大小标签，
+                // 放在锁定房间右边会挡住地图名字。
+                int lw0 = GetInt(lockBtn, "Width", 133);
+                int lh0 = GetInt(lockBtn, "Height", 23);
+                if (lw0 <= 0) lw0 = 133;
+                if (lh0 <= 0) lh0 = 23;
+                int x = GetInt(lockBtn, "X", 223);
+                int y = GetInt(lockBtn, "Y", 678) - lh0 - 5;
                 SetMember(btn, "X", x);
                 SetMember(btn, "Y", y);
-                SetMember(btn, "Width", 88);
-                SetMember(btn, "Height", 23);
+                SetMember(btn, "Width", lw0);
+                SetMember(btn, "Height", lh0);
                 SetMember(btn, "AdaptiveText", true);
 
                 object parent = GetMember(lockBtn, "Parent") ?? lobby;
@@ -9232,7 +9238,7 @@ namespace MoLanRelay
                 banButton = btn;
                 banButtonLobby = lobby;
                 BanPositionButton(lobby);
-                Log("ban: 已在「锁定房间」右侧创建「ban阵营」按钮");
+                Log("ban: 已在「锁定房间」正上方创建「ban阵营」按钮");
             }
             catch (Exception ex)
             {
@@ -9254,10 +9260,13 @@ namespace MoLanRelay
                 int lh = GetInt(lockBtn, "Height", 23);
                 if (lx < 0 || ly < 0) return;
 
-                int x = lx + lw + 5;
-                int y = ly;
-                int w = 88;
-                int h = lh > 0 ? lh : 23;
+                if (lw <= 0) lw = 133;
+                if (lh <= 0) lh = 23;
+                // 贴在「锁定房间」正上方，不压住底部的地图名等标签
+                int x = lx;
+                int y = ly - lh - 5;
+                int w = lw;
+                int h = lh;
                 if (GetInt(banButton, "X", -1) != x || GetInt(banButton, "Y", -1) != y ||
                     GetInt(banButton, "Width", -1) != w || GetInt(banButton, "Height", -1) != h)
                 {
