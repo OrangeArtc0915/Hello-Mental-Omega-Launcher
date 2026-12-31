@@ -154,8 +154,8 @@ internal static class DebugCapture
     }
 
     /// <summary>
-    /// 读 <c>--capture-instmgr &lt;子页&gt;</c>：实例管理的子页（实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理，
-    /// 也接受 0-4 的下标）。没给返回 -1。
+    /// 读 <c>--capture-instmgr &lt;子页&gt;</c>：实例管理的子页（原版备份 / 实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理，
+    /// 也接受 0-5 的下标）。没给返回 -1。
     /// </summary>
     private static int ReadInstMgrCategory(IReadOnlyList<string> args)
     {
@@ -164,15 +164,16 @@ internal static class DebugCapture
             if (!string.Equals(args[i], "--capture-instmgr", StringComparison.OrdinalIgnoreCase)) continue;
 
             var value = args[i + 1].Trim().ToLowerInvariant();
-            if (int.TryParse(value, out var index)) return Math.Clamp(index, 0, 4);
+            if (int.TryParse(value, out var index)) return Math.Clamp(index, 0, 5);
 
             return value switch
             {
-                "instances" or "instance" or "list" => 0,
-                "packages" or "package" => 1,
-                "saves" or "save" => 2,
-                "backups" or "backup" => 3,
-                "tools" or "cleanup" => 4,
+                "original" or "originals" or "originalbackups" or "vanilla" => 0,
+                "instances" or "instance" or "list" => 1,
+                "packages" or "package" => 2,
+                "saves" or "save" => 3,
+                "backups" or "backup" => 4,
+                "tools" or "cleanup" => 5,
                 _ => -1
             };
         }

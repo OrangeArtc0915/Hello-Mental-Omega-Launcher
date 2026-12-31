@@ -1,4 +1,4 @@
-<Window xmlns:loc="clr-namespace:HMOL.App.Localization" x:Class="HMOL.App.Windows.TutorialWindow"
+﻿<Window xmlns:loc="clr-namespace:HMOL.App.Localization" x:Class="HMOL.App.Windows.TutorialWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:c="clr-namespace:HMOL.App.Controls"
@@ -724,7 +724,7 @@
                                            FontSize="12"
                                            Foreground="{DynamicResource Text.Secondary}"
                                            TextWrapping="Wrap"
-                                           Text="{loc:T '· 原版备份在实例卡片上点「备份原版」完成；页面底部是备份区：创建备份、还原到当前实例、删除备份、刷新列表；强烈建议在装任何包之前先做一次原版备份。'}" />
+                                           Text="{loc:T '· 原版备份在「实例管理」→「原版备份」页配置；配置任意一份原版备份后，实例列表、包管理、存档管理、备份管理与工具清理才会解锁；强烈建议在装任何包之前先做一次原版备份。'}" />
                                 <TextBlock Margin="0,4,0,0"
                                            FontSize="12"
                                            Foreground="{DynamicResource Text.Secondary}"
@@ -734,7 +734,7 @@
                                            FontSize="12"
                                            Foreground="{DynamicResource Text.Secondary}"
                                            TextWrapping="Wrap"
-                                           Text="{loc:T '· 备份区分三类：「备份原版」在实例卡片上，把该实例存成对应类型的原版（放在 backup\original 下）；「创建备份」是你的用户备份（名称可自定）；「还原到当前实例」用选中的备份覆盖回实例。'}" />
+                                           Text="{loc:T '· 备份区分三类：「备份原版」在「实例管理」→「原版备份」页，把原版游戏存成对应类型（放在 backup\original 下）；「创建备份」是你的用户备份（名称可自定）；「还原到当前实例」用选中的备份覆盖回实例。'}" />
                                 <TextBlock Margin="0,4,0,0"
                                            FontSize="12"
                                            Foreground="{DynamicResource Text.Secondary}"
@@ -754,7 +754,7 @@
                                            FontSize="12"
                                            Foreground="{DynamicResource Text.Secondary}"
                                            TextWrapping="Wrap"
-                                           Text="{loc:T '· 备份区是「备份与还原」，备份对象永远是当前实例：&#10;· 「创建备份」是你的用户备份，名称可自定（不能用 MO / 原版 等保留名），默认名带时间戳。&#10;· 原版备份请在实例卡片上点「备份原版」创建：按实例的游戏类型分别保存在 backup\original（心灵终结 / 红警2原版 / 尤里的复仇各一份，其它 Mod 按实例分开）——请确认这个实例现在确实是原版状态。&#10;· 「还原到当前实例」把选中的备份整体覆盖回实例，会先选中一条备份才能点。&#10;· 「删除备份」删掉选中的那条；删除过程不可中断（没有取消按钮）。删掉原版备份后，对应类型的「选择性卸载」和「全量恢复原版」都不能用，必须重新做一次「备份原版」。&#10;· 备份行上会显示文件数、体积、创建时间与来源实例。'}" />
+                                           Text="{loc:T '· 备份区是「备份与还原」，备份对象永远是当前实例：&#10;· 「创建备份」是你的用户备份，名称可自定（不能用 MO / 原版 等保留名），默认名带时间戳。&#10;· 原版备份请在「实例管理」→「原版备份」页创建：按游戏类型分别保存在 backup\original（心灵终结 / 红警2原版 / 尤里的复仇各一份，其它 Mod 按目录名分开）。&#10;· 「还原到当前实例」把选中的备份整体覆盖回实例，会先选中一条备份才能点。&#10;· 「删除备份」删掉选中的那条；删除过程不可中断（没有取消按钮）。删掉原版备份后，对应类型的「选择性卸载」和「全量恢复原版」都不能用，必须重新配置原版备份。&#10;· 备份行上会显示文件数、体积、创建时间与来源实例。'}" />
                                 <TextBlock Margin="0,4,0,0"
                                            FontSize="12"
                                            Foreground="{DynamicResource Text.Secondary}"
@@ -955,7 +955,7 @@
 
                                         <!-- 标注 3：备份区 -->
                                         <svg:SvgIcon Grid.Row="3" Grid.Column="1" Icon="lucide/arrow-left" Width="14" Height="14" Margin="6,0,4,0" VerticalAlignment="Center" IconBrush="{DynamicResource Accent.Base}" />
-                                        <TextBlock Grid.Row="3" Grid.Column="2" FontSize="11.5" Foreground="{DynamicResource Text.Secondary}" TextWrapping="Wrap" VerticalAlignment="Center" Text="{loc:T '· 备份区：对象永远是当前实例，创建 / 原版备份 / 还原 / 删除 / 刷新列表'}" />
+                                        <TextBlock Grid.Row="3" Grid.Column="2" FontSize="11.5" Foreground="{DynamicResource Text.Secondary}" TextWrapping="Wrap" VerticalAlignment="Center" Text="{loc:T '· 备份区：对象永远是当前实例，创建 / 还原 / 删除 / 刷新列表'}" />
                                     </Grid>
                                 </Border>
                             </StackPanel>
@@ -1350,7 +1350,7 @@
                                            FontSize="12"
                                            Foreground="{DynamicResource Text.Secondary}"
                                            TextWrapping="Wrap"
-                                           Text="{loc:T '· 单个 .map 的地图直接从 Maps\Custom 删除，不需要原版备份；而对应类型的「按包卸载」与「全量恢复」都必须先在实例卡片上做过「备份原版」。'}" />
+                                           Text="{loc:T '· 单个 .map 的地图直接从 Maps\Custom 删除，不需要原版备份；而对应类型的「按包卸载」与「全量恢复」都必须先在「实例管理」→「原版备份」页配置过原版备份。'}" />
 
                                 <Border Margin="0,6,0,0"
                                         Background="{DynamicResource Status.WarnSoft}"

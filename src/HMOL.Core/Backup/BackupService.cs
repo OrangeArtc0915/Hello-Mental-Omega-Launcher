@@ -202,8 +202,8 @@ public static class BackupService
         }
     }
 
-    /// <summary>枚举所有可用备份：原版备份排在最前，随后是用户备份。</summary>
-    public static IReadOnlyList<BackupEntry> List()
+    /// <summary>所有原版备份（按游戏类型分目录，含旧版迁移后的备份）。</summary>
+    public static IReadOnlyList<BackupEntry> ListOriginals()
     {
         MigrateLegacyOriginalBackup();
 
@@ -215,6 +215,26 @@ public static class BackupService
             var name = OriginalDisplayName(kind, info?.SourceInstance);
             result.Add(BuildEntry(BackupKind.Original, name, directory, kind, info));
         }
+
+        return result;
+    }
+
+    /// <summary>是否已经配置过任意一份原版备份（任意游戏类型 / 实例）。</summary>
+    public static bool HasAnyOriginalBackup()
+    {
+        MigrateLegacyOriginalBackup();
+
+        foreach (var _ in EnumerateOriginalBackups()) return true;
+
+        return false;
+    }
+
+    /// <summary>枚举所有可用备份：原版备份排在最前，随后是用户备份。</summary>
+    public static IReadOnlyList<BackupEntry> List()
+    {
+        MigrateLegacyOriginalBackup();
+
+        var result = new List<BackupEntry>(ListOriginals());
 
         try
         {
@@ -346,24 +366,61 @@ public static class BackupService
     {
         if (instance is null) return Fail(Loc.T("未指定实例"));
 
-        var sourceDirectory = instance.GameDir;
+        return BackupOriginalCore(instance.GameDir, instance.Kind, instance.Id, instance.Name,
+            instance.EffectiveExecutable, overwrite, progress, token);
+    }
 
+    /// <summary>
+    /// 直接按用户选择的目录备份原版（不要求先建实例）。类型由调用方识别或让用户选择；
+    /// 「其它 Mod」按目录名作为独立备份名称放在 <c>backup\original\Other\&lt;目录名&gt;</c>。
+    /// </summary>
+    public static BackupOutcome BackupOriginalFromDirectory(string sourceDirectory, GameKind kind,
+        bool overwrite = false, string? otherId = null, string? otherName = null,
+        IProgress<ProgressSample>? progress = null, CancellationToken token = default)
+    {
+        var folderName = string.Empty;
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(sourceDirectory))
+                folderName = Path.GetFileName(Path.GetFullPath(sourceDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+        }
+        catch { }
+
+        var id = kind == GameKind.Other
+            ? PathGuard.SanitizeFileName(string.IsNullOrWhiteSpace(otherId) ? folderName : otherId).Trim().TrimEnd('.')
+            : string.Empty;
+        if (kind == GameKind.Other && id.Length == 0) id = "other";
+
+        var name = kind == GameKind.Other
+            ? (string.IsNullOrWhiteSpace(otherName) ? (string.IsNullOrWhiteSpace(folderName) ? id : folderName) : otherName)
+            : GameKinds.DisplayName(kind);
+
+        return BackupOriginalCore(sourceDirectory, kind, id, name, null, overwrite, progress, token);
+    }
+
+    private static BackupOutcome BackupOriginalCore(string sourceDirectory, GameKind kind, string instanceId,
+        string sourceInstanceName, string? executable, bool overwrite,
+        IProgress<ProgressSample>? progress, CancellationToken token)
+    {
         if (string.IsNullOrWhiteSpace(sourceDirectory) || !Directory.Exists(sourceDirectory))
             return Fail(Loc.F("源目录不存在：{0}", sourceDirectory));
 
-        if (!GameLocator.IsGameDirectory(sourceDirectory, instance.Kind, instance.EffectiveExecutable))
+        // 手动选择「其它 Mod」目录时没有可用的默认主程序名，不做扩展名校验
+        var validate = !(kind == GameKind.Other && string.IsNullOrWhiteSpace(executable));
+        if (validate && !GameLocator.IsGameDirectory(sourceDirectory, kind, executable))
         {
-            var detail = instance.Kind == GameKind.MentalOmega
+            var detail = kind == GameKind.MentalOmega
                 ? Loc.T("所选目录不是有效的心灵终结游戏目录：\n") + sourceDirectory +
                   Loc.T("\n\n有效目录需满足：含 Mental_Omega 子目录，或目录/父目录内含 ") +
                   Loc.T("MentalOmegaClient.exe 或 \"Mental Omega.exe\"。")
-                : Loc.F("所选目录不是有效的「{0}」游戏目录：\n{1}\n\n请检查实例的游戏类型与主程序设置是否正确。",
-                    GameKinds.DisplayName(instance.Kind), sourceDirectory);
+                : Loc.F("所选目录不是有效的「{0}」游戏目录：\n{1}\n\n请检查目录中的游戏文件是否完整。",
+                    GameKinds.DisplayName(kind), sourceDirectory);
 
             return Fail(detail);
         }
 
-        var target = OriginalBackupPathOf(instance);
+        var target = OriginalBackupPathOf(kind, instanceId);
 
         if (Directory.Exists(target) && !overwrite)
             return Fail(Loc.F("原版游戏备份已存在：{0}", target));
@@ -404,10 +461,10 @@ public static class BackupService
             WriteInfo(staging, new BackupInfo
             {
                 Type = "original",
-                Name = OriginalDisplayName(instance.Kind, instance.Name),
-                GameKind = instance.Kind,
-                SourceInstance = instance.Name,
-                SourceInstanceId = instance.Id,
+                Name = OriginalDisplayName(kind, sourceInstanceName),
+                GameKind = kind,
+                SourceInstance = sourceInstanceName,
+                SourceInstanceId = instanceId,
                 SourcePath = sourceDirectory,
                 FileCount = summary.Total,
                 FailedCount = summary.Failed,

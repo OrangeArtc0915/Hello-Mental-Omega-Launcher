@@ -7,8 +7,8 @@ using HMOL.Core.Localization;
 namespace HMOL.App.Pages;
 
 /// <summary>
-/// 实例管理页：把原来散落的实例、包、存档、备份与清理功能收进一个带子侧栏的页面。
-/// 本身只是宿主，真正的界面由五个子页提供；子侧栏的选中态由 <see cref="MainWindow"/> 负责。
+/// 实例管理页：把原版备份、实例、包、存档、备份与清理功能收进一个带子侧栏的页面。
+/// 本身只是宿主，真正的界面由六个子页提供；子侧栏的选中态由 <see cref="MainWindow"/> 负责。
 /// </summary>
 public partial class PageInstanceManager : LauncherPage
 {
@@ -24,6 +24,7 @@ public partial class PageInstanceManager : LauncherPage
 
         _views =
         [
+            new PageOriginalBackups(),
             instances,
             new PagePackages(),
             new PageInstanceSaves(),
@@ -38,7 +39,7 @@ public partial class PageInstanceManager : LauncherPage
         }
     }
 
-    /// <summary>子页数量：实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理。</summary>
+    /// <summary>子页数量：原版备份 / 实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理。</summary>
     public override int SubViewCount => _views.Length;
 
     /// <summary>自检走窗口那条路，让侧栏与子页一起切换。</summary>
@@ -62,8 +63,8 @@ public partial class PageInstanceManager : LauncherPage
     /// <summary>供实例卡片跳转：切到「工具与清理」子页并立刻体检指定实例。</summary>
     internal void ShowHealthFor(GameInstance instance)
     {
-        SwitchCategory(4);
-        (_views[4] as PageInstanceTools)?.RunHealthFor(instance);
+        SwitchCategory(5);
+        (_views[5] as PageInstanceTools)?.RunHealthFor(instance);
     }
 
     /// <summary>在本页内切换子页：旧子页收掉动画，新子页播放进入动画。</summary>

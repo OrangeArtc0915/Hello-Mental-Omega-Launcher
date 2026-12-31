@@ -390,7 +390,7 @@
 
                                     <!--
                                         实例管理分类栏：进实例管理页时顶替主导航，离开后还原。
-                                        实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理。
+                                        原版备份 / 实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理。
                                     -->
                                     <StackPanel x:Name="PanInstanceManagerNav"
                                                 Margin="0,12,0,0"
@@ -401,34 +401,40 @@
                                                    Icon="lucide/arrow-left"
                                                    Text="{loc:T '返回'}"
                                                    Click="OnInstanceManagerBackClick" />
+                                        <c:NavItem x:Name="InstMgrCatOriginalBackups"
+                                                   GroupName="InstMgrNav"
+                                                   Icon="lucide/shield-check"
+                                                   Tag="0"
+                                                   Text="{loc:T '原版备份'}"
+                                                   Checked="OnInstanceManagerCategoryChecked" />
                                         <c:NavItem x:Name="InstMgrCatInstances"
                                                    GroupName="InstMgrNav"
                                                    Icon="lucide/layers"
-                                                   Tag="0"
+                                                   Tag="1"
                                                    Text="{loc:T '实例列表'}"
                                                    Checked="OnInstanceManagerCategoryChecked" />
                                         <c:NavItem x:Name="InstMgrCatPackages"
                                                    GroupName="InstMgrNav"
                                                    Icon="lucide/package"
-                                                   Tag="1"
+                                                   Tag="2"
                                                    Text="{loc:T '包管理'}"
                                                    Checked="OnInstanceManagerCategoryChecked" />
                                         <c:NavItem x:Name="InstMgrCatSaves"
                                                    GroupName="InstMgrNav"
                                                    Icon="lucide/save"
-                                                   Tag="2"
+                                                   Tag="3"
                                                    Text="{loc:T '存档管理'}"
                                                    Checked="OnInstanceManagerCategoryChecked" />
                                         <c:NavItem x:Name="InstMgrCatBackups"
                                                    GroupName="InstMgrNav"
                                                    Icon="lucide/file-archive"
-                                                   Tag="3"
+                                                   Tag="4"
                                                    Text="{loc:T '备份管理'}"
                                                    Checked="OnInstanceManagerCategoryChecked" />
                                         <c:NavItem x:Name="InstMgrCatTools"
                                                    GroupName="InstMgrNav"
                                                    Icon="lucide/tool-case"
-                                                   Tag="4"
+                                                   Tag="5"
                                                    Text="{loc:T '工具与清理'}"
                                                    Checked="OnInstanceManagerCategoryChecked" />
                                     </StackPanel>

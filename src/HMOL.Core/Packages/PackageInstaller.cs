@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO;
 using HMOL.Core.App;
 using HMOL.Core.Backup;
@@ -396,7 +396,7 @@ public static class PackageInstaller
             var originalBackupPath = BackupService.OriginalBackupPathOf(instance);
 
             if (!Directory.Exists(originalBackupPath))
-                return FailUninstall(Loc.F("未找到「{0}」原版游戏备份。请先在实例页执行「备份原版」，把原版游戏备份到：\n{1}",
+                return FailUninstall(Loc.F("未找到「{0}」原版游戏备份。请先在「实例管理」→「原版备份」页配置原版备份，把原版游戏备份到：\n{1}",
                                          GameKinds.DisplayName(instance.Kind), originalBackupPath) +
                                      Loc.T("\n\n原版备份是按包卸载、恢复原版状态的必要条件。"));
 

@@ -1,4 +1,4 @@
-<Window xmlns:loc="clr-namespace:HMOL.App.Localization" x:Class="HMOL.App.Windows.ConfigWizardWindow"
+﻿<Window xmlns:loc="clr-namespace:HMOL.App.Localization" x:Class="HMOL.App.Windows.ConfigWizardWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:c="clr-namespace:HMOL.App.Controls"
@@ -370,7 +370,7 @@
                                        FontSize="11.5"
                                        Foreground="{DynamicResource Text.Secondary}"
                                        TextWrapping="Wrap"
-                                       Text="{loc:T '在「游戏实例」页点实例卡片上的「备份原版」，它会把一份干净的原版存到 backup\original。'}" />
+                                       Text="{loc:T '在「实例管理」→「原版备份」页选择原版游戏目录完成备份；完成后才会解锁实例管理的其他功能。'}" />
                             <TextBlock Margin="0,6,0,0"
                                        FontSize="11.5"
                                        Foreground="{DynamicResource Text.Secondary}"

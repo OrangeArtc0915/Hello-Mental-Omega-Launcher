@@ -1,0 +1,165 @@
+<c:LauncherPage xmlns:loc="clr-namespace:HMOL.App.Localization"
+                x:Class="HMOL.App.Pages.PageOriginalBackups"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:c="clr-namespace:HMOL.App.Controls"
+                xmlns:svg="clr-namespace:HMOL.App.Controls.Svg">
+
+    <Grid Margin="24,20,24,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <c:PageHeader x:Name="HeaderOriginalBackups"
+                      Grid.Row="0"
+                      Title="{loc:T '原版备份'}"
+                      Icon="lucide/shield-check" />
+
+        <ScrollViewer Grid.Row="1"
+                      Margin="0,14,0,0"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border x:Name="BarNotice"
+                        Margin="0,0,0,10"
+                        Padding="12,10"
+                        Background="{DynamicResource Accent.Faint}"
+                        CornerRadius="{DynamicResource Radius.Item}"
+                        Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <svg:SvgIcon x:Name="IconNotice"
+                                     Grid.Column="0"
+                                     Width="16"
+                                     Height="16"
+                                     Margin="0,1,0,0"
+                                     VerticalAlignment="Top"
+                                     Icon="lucide/info"
+                                     IconBrush="{DynamicResource Accent.Base}" />
+
+                        <TextBlock x:Name="LabNotice"
+                                   Grid.Column="1"
+                                   Margin="10,0,8,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Primary}"
+                                   TextWrapping="Wrap" />
+
+                        <c:RoundIconButton Grid.Column="2"
+                                           VerticalAlignment="Center"
+                                           Icon="lucide/x"
+                                           IconSize="13"
+                                           Tone="Plain"
+                                           Click="OnDismissNoticeClick" />
+                    </Grid>
+                </Border>
+
+                <c:SurfaceCard HasHoverEffect="False" UseShadow="False">
+                    <StackPanel>
+                        <TextBlock x:Name="LabLockStatus"
+                                   FontSize="13.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Text.Primary}"
+                                   TextWrapping="Wrap" />
+
+                        <TextBlock x:Name="LabIntro"
+                                   Margin="0,8,0,0"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Secondary}"
+                                   TextWrapping="Wrap"
+                                   Text="{loc:T '原版备份用于装包后还原被覆盖的原版文件与恢复原版状态。请先选择一个原版游戏目录完成备份（支持自动识别心灵终结 / 红警2原版 / 尤里的复仇，其它红警 Mod 按目录名单独保存）；完成后才会解锁实例管理的其他功能。'}" />
+
+                        <WrapPanel Margin="0,12,0,0">
+                            <c:OutlineButton x:Name="BtnSelectBackup"
+                                             Padding="14,6"
+                                             Content="{loc:T '选择目录并备份原版'}"
+                                             FontSize="12.5"
+                                             Tone="Solid"
+                                             Click="OnBackupFromDirectoryClick" />
+                            <c:OutlineButton Margin="8,0,0,0"
+                                             Padding="14,6"
+                                             Content="{loc:T '刷新列表'}"
+                                             FontSize="12.5"
+                                             Tone="Plain"
+                                             Click="OnRefreshClick" />
+                        </WrapPanel>
+
+                        <TextBlock Margin="0,12,0,0"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource Text.Tertiary}"
+                                   TextWrapping="Wrap"
+                                   Text="{loc:T '备份保存位置：backup\original（心灵终结 / 红警2原版 / 尤里的复仇分目录保存，其它 Mod 按目录名保存）'}" />
+
+                        <ItemsControl x:Name="PanOriginals" Margin="0,12,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,0,0,6"
+                                            Padding="10,8"
+                                            Background="{DynamicResource Surface.Sunken}"
+                                            CornerRadius="{DynamicResource Radius.Item}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Border Grid.Column="0"
+                                                    Width="24"
+                                                    Height="24"
+                                                    VerticalAlignment="Center"
+                                                    Background="{DynamicResource Surface.Card}"
+                                                    CornerRadius="{DynamicResource Radius.Small}">
+                                                <svg:SvgIcon Width="13"
+                                                             Height="13"
+                                                             HorizontalAlignment="Center"
+                                                             VerticalAlignment="Center"
+                                                             Icon="lucide/file-box"
+                                                             IconBrush="{DynamicResource Text.Secondary}" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Margin="10,0,10,0">
+                                                <TextBlock FontSize="12.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource Text.Primary}"
+                                                           Text="{Binding Title}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Margin="0,2,0,0"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource Text.Tertiary}"
+                                                           Text="{Binding Detail}"
+                                                           TextWrapping="Wrap" />
+                                                <TextBlock Margin="0,2,0,0"
+                                                           FontSize="10.5"
+                                                           Foreground="{DynamicResource Text.Tertiary}"
+                                                           Text="{Binding PathText}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding PathText}" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="2"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource Text.Tertiary}"
+                                                       Text="{Binding KindText}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock x:Name="LabEmpty"
+                                   Margin="0,12,0,0"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Text.Tertiary}"
+                                   Text="{loc:T '还没有配置任何原版备份。'}" />
+                    </StackPanel>
+                </c:SurfaceCard>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</c:LauncherPage>

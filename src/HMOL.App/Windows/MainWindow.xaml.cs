@@ -17,6 +17,7 @@ using HMOL.App.Services;
 using HMOL.App.Theme;
 using HMOL.Core.App;
 using HMOL.Core.Appearance;
+using HMOL.Core.Backup;
 using HMOL.Core.Instances;
 using HMOL.Core.Launch;
 using HMOL.Core.Layout;
@@ -62,7 +63,7 @@ public partial class MainWindow : Window
     /// <summary>联机页的分类项（组网 / 大厅 / 对端 / 引擎日志），下标与 <c>Tag</c> 一一对应。</summary>
     private readonly NavItem[] _mpCategories;
 
-    /// <summary>实例管理页的子页项（实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理），下标与 <c>Tag</c> 一一对应。</summary>
+    /// <summary>实例管理页的子页项（原版备份 / 实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理），下标与 <c>Tag</c> 一一对应。</summary>
     private readonly NavItem[] _instMgrCategories;
 
     private readonly bool _ready;
@@ -169,12 +170,16 @@ public partial class MainWindow : Window
         // 实例管理子页项同理：顺序与侧栏的 Tag 对齐
         _instMgrCategories =
         [
+            InstMgrCatOriginalBackups,
             InstMgrCatInstances,
             InstMgrCatPackages,
             InstMgrCatSaves,
             InstMgrCatBackups,
             InstMgrCatTools,
         ];
+
+        foreach (var item in _instMgrCategories)
+            item.PreviewMouseLeftButtonDown += OnInstanceManagerNavPreviewMouseDown;
 
         // 图标是资源引用，写错只会静默不显示；这里记一条自检日志，便于确认真的加载到了
         Log.Info(Loc.F("主窗口图标：{0}", (Icon is null ? Loc.T("未设置") : Loc.F("{0:0}×{1:0}", Icon.Width, Icon.Height))));
@@ -1025,6 +1030,13 @@ public partial class MainWindow : Window
         SyncNavSelection(page);
         ApplySidebarMode(page);
 
+        // 实例管理：先复核原版备份锁定状态；未配置时只能停在「原版备份」子页
+        if (page == NavPages.InstanceManager)
+        {
+            if (IsInstanceManagerLocked) _instMgrCategory = 0;
+            RefreshInstanceManagerLockState();
+        }
+
         // 实例管理：先按窗口记的子页号把对应子页亮出来，再由页面的 OnEnter 播入场动画
         if (target is PageInstanceManager hub) hub.PrepareCategory(_instMgrCategory);
 
@@ -1400,13 +1412,71 @@ public partial class MainWindow : Window
 
     // ————— 实例管理页的子侧栏 —————
 
+    private bool IsInstanceManagerLocked => !BackupService.HasAnyOriginalBackup();
+
+    private void OnInstanceManagerNavPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_instMgrCategories is null || sender is not NavItem item) return;
+
+        var index = Array.IndexOf(_instMgrCategories, item);
+        if (index <= 0 || !IsInstanceManagerLocked) return;
+
+        e.Handled = true;
+        RefreshInstanceManagerLockState();
+        SyncInstanceManagerCategorySelection();
+        PromptOriginalBackupRequired(index);
+    }
+
     private void OnInstanceManagerCategoryChecked(object sender, RoutedEventArgs e)
     {
         if (!_ready || _suppressInstMgrCategory) return;
         if (sender is not FrameworkElement { Tag: string tag }) return;
         if (!int.TryParse(tag, out var index)) return;
 
+        if (index > 0 && IsInstanceManagerLocked)
+        {
+            RefreshInstanceManagerLockState();
+            SyncInstanceManagerCategorySelection();
+            PromptOriginalBackupRequired(index);
+            return;
+        }
+
         SelectInstanceManagerCategory(index);
+    }
+
+    private void PromptOriginalBackupRequired(int index)
+    {
+        var name = _instMgrCategories is not null && index > 0 && index < _instMgrCategories.Length
+            ? _instMgrCategories[index].Text
+            : Loc.T("该功能");
+
+        var choice = ChoiceWindow.Ask(this, Loc.T("请先配置原版文件备份"),
+            Loc.F("使用「{0}」前，请先配置原版文件备份。", name),
+            Loc.T("请先在「原版备份」页面选择原版游戏目录完成备份；任意一份原版备份配置完成后，其他实例管理功能才会解锁。"),
+            new ChoiceOption(Loc.T("去配置"), "go", ButtonTone.Solid),
+            new ChoiceOption(Loc.T("取消"), "cancel"));
+
+        if (choice == "go") SelectInstanceManagerCategory(0);
+    }
+
+    /// <summary>刷新实例管理子侧栏的锁定状态：未配置原版备份时，除「原版备份」外全部置灰并提示。</summary>
+    internal void RefreshInstanceManagerLockState()
+    {
+        if (_instMgrCategories is null) return;
+
+        var locked = IsInstanceManagerLocked;
+        var tip = Loc.T("请先配置原版文件备份后才能使用此功能");
+
+        for (var i = 0; i < _instMgrCategories.Length; i++)
+        {
+            var item = _instMgrCategories[i];
+            var itemLocked = locked && i > 0;
+            item.Opacity = itemLocked ? 0.4 : 1.0;
+            item.ToolTip = itemLocked ? tip : null;
+        }
+
+        if (locked && _currentPage == NavPages.InstanceManager && _instMgrCategory != 0)
+            SelectInstanceManagerCategory(0);
     }
 
     /// <summary>子侧栏「返回」：回到进实例管理之前停留的那个页面。</summary>
@@ -1426,6 +1496,7 @@ public partial class MainWindow : Window
         if (_instMgrCategories is null || _instMgrCategories.Length == 0) return;
 
         if (index < 0 || index >= _instMgrCategories.Length) index = 0;
+        if (index > 0 && IsInstanceManagerLocked) index = 0;
 
         if (_currentPage != NavPages.InstanceManager)
         {
@@ -1445,7 +1516,7 @@ public partial class MainWindow : Window
     {
         if (_instMgrCategories is null || _instMgrCategories.Length == 0) return;
 
-        const int healthCategory = 4;
+        const int healthCategory = 5;
 
         if (_currentPage == NavPages.InstanceManager)
         {
@@ -1465,6 +1536,7 @@ public partial class MainWindow : Window
     {
         if (_instMgrCategories is null || _instMgrCategories.Length == 0) return;
         if (category < 0 || category >= _instMgrCategories.Length) category = 0;
+        if (category > 0 && IsInstanceManagerLocked) category = 0;
 
         if (_currentPage == NavPages.InstanceManager)
         {

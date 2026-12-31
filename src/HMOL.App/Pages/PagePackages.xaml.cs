@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using HMOL.App.Animation;
@@ -1274,7 +1274,7 @@ public partial class PagePackages : LauncherPage
             if (hasOriginalBackup)
                 options.Add(new ChoiceOption(Loc.T("全量恢复原版"), "full", ButtonTone.Danger));
             else
-                detail.Append(Loc.F("  但当前没有「{0}」的原版备份（{1}），请先在实例页执行「备份原版」。", kindName, originalBackupPath));
+                detail.Append(Loc.F("  但当前没有「{0}」的原版备份（{1}），请先在「实例管理」→「原版备份」页配置原版备份。", kindName, originalBackupPath));
         }
 
         // 时间点回退与具体包无关，只要游戏目录里还留着 .bak- 备份就提供
@@ -1307,7 +1307,7 @@ public partial class PagePackages : LauncherPage
         if (choice == "full" && !hasOriginalBackup)
         {
             Notify(Loc.F("未找到「{0}」原版备份，无法全量恢复：\n{1}\n\n", kindName, originalBackupPath) +
-                   Loc.T("请先在实例页执行「备份原版」。"), Loc.T("卸载包"), MessageBoxImage.Warning);
+                   Loc.T("请先在「实例管理」→「原版备份」页配置原版备份。"), Loc.T("卸载包"), MessageBoxImage.Warning);
             return;
         }
 

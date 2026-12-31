@@ -314,13 +314,6 @@
                                                          Click="OnOpenDirClick" />
                                         <c:OutlineButton Margin="6,6,0,0"
                                                          Padding="10,5"
-                                                         Content="{loc:T '备份原版'}"
-                                                         FontSize="12.5"
-                                                         Tag="{Binding Instance}"
-                                                         Tone="Plain"
-                                                         Click="OnBackupOriginalClick" />
-                                        <c:OutlineButton Margin="6,6,0,0"
-                                                         Padding="10,5"
                                                          Content="{loc:T '隔离目录'}"
                                                          FontSize="12.5"
                                                          Tag="{Binding Instance}"

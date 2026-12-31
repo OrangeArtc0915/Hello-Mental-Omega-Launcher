@@ -4,6 +4,6 @@
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 xmlns:c="clr-namespace:HMOL.App.Controls">
 
-    <!-- 子页（实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理）由代码按需挂进来，一次只显示一个 -->
+    <!-- 子页（原版备份 / 实例列表 / 包管理 / 存档管理 / 备份管理 / 工具与清理）由代码按需挂进来，一次只显示一个 -->
     <Grid x:Name="ViewHost" />
 </c:LauncherPage>
