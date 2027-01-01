@@ -2,10 +2,29 @@ using HMOL.Core.IO;
 
 namespace HMOL.Core.Packages;
 
-/// <summary>安装前对「将被覆盖的已有文件」的快照条目（对应旧版 snapshot_existing_files 的 {size, mtime}）。</summary>
-/// <param name="Size">文件字节数。</param>
-/// <param name="ModifiedAt">文件修改时间。</param>
-public sealed record FileSnapshot(long Size, DateTime ModifiedAt);
+/// <summary>
+/// 安装前对「将被覆盖的已有文件」的快照条目（对应旧版 snapshot_existing_files 的 {size, mtime}）。
+/// 用带无参构造的普通类而不是位置记录：发布版经过混淆后位置记录的构造参数名会丢失，
+/// System.Text.Json 反序列化会抛异常，导致安装记录保存失败。
+/// </summary>
+public sealed class FileSnapshot
+{
+    /// <summary>文件字节数。</summary>
+    public long Size { get; set; }
+
+    /// <summary>文件修改时间。</summary>
+    public DateTime ModifiedAt { get; set; }
+
+    public FileSnapshot()
+    {
+    }
+
+    public FileSnapshot(long size, DateTime modifiedAt)
+    {
+        Size = size;
+        ModifiedAt = modifiedAt;
+    }
+}
 
 /// <summary>
 /// 一个包的精确安装记录。用于按包卸载：只删这个包装进去的文件，其余不动。
