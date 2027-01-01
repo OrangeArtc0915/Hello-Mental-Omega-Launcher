@@ -48,7 +48,7 @@ namespace MoLanRelay
         // 每次改动都改这个号：日志开头的 "MoLanRelay vX" 就是它。
         // 三台机器版本不一致会导致"有的能收不能发"这类诡异现象，先看这个号。
         // 语义化版本 vX.Y.Z，主菜单右下角显示的也是它。
-        public const string Version = "0.20.1";
+        public const string Version = "0.20.2";
         const int MaxPeers = 8;
 
         class Peer
@@ -7821,10 +7821,68 @@ namespace MoLanRelay
         static object jpLobby, jpPanel, jpTitle, jpHint, jpStatus, jpBar;
         static bool jpRunning;
         static readonly object jpGate = new object();
-        static bool jpHashDone, jpHashOk;
+        static bool jpHashDone, jpHashOk, jpLastOk;
         static string jpHash = "", jpError = "";
         static bool jpSent;
+        static int jpGeneration;
         static DateTime jpStartedAt, jpDoneAt, jpLastTextAt;
+
+        static void JoinDropOldPanel()
+        {
+            object oldPanel = jpPanel;
+            object oldLobby = jpLobby;
+            jpPanel = null; jpTitle = null; jpHint = null; jpStatus = null; jpBar = null;
+            if (oldPanel == null) return;
+            try { SetMember(oldPanel, "Visible", false); } catch { }
+            try
+            {
+                if (oldLobby != null)
+                {
+                    MethodInfo remove = FindMethod(oldLobby.GetType(), "RemoveChild", 1);
+                    if (remove != null) remove.Invoke(oldLobby, new object[] { oldPanel });
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 兼容不同客户端版本的 CalculateHashes：
+        /// MO 2.6.10.3 是 CalculateHashes(List&lt;GameMode&gt;)，上游源码是无参版本。
+        /// 返回 null 表示失败，错误原因写进 error。
+        /// </summary>
+        static string JoinComputeHash(object lobby, Type fhcType, out string error)
+        {
+            error = "";
+            try
+            {
+                object fhc = Activator.CreateInstance(fhcType);
+                MethodInfo calc = null;
+                foreach (MethodInfo mi in fhcType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (mi.Name != "CalculateHashes") continue;
+                    calc = mi;
+                    if (mi.GetParameters().Length == 1) break;
+                }
+                if (calc == null) { error = "MissingMethodException: CalculateHashes"; return null; }
+
+                int calcParams = calc.GetParameters().Length;
+                if (calcParams == 0)
+                    calc.Invoke(fhc, null);
+                else if (calcParams == 1)
+                    calc.Invoke(fhc, new object[] { GetMember(lobby, "GameModes") });
+                else
+                { error = "CalculateHashes/" + calcParams; return null; }
+
+                MethodInfo get = FindMethod(fhcType, "GetCompleteHash", 0);
+                if (get == null) { error = "MissingMethodException: GetCompleteHash"; return null; }
+                return Convert.ToString(get.Invoke(fhc, null)) ?? "";
+            }
+            catch (Exception ex)
+            {
+                error = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
+                return null;
+            }
+        }
 
         static void JoinShowPanel(object lobby)
         {
@@ -7909,9 +7967,13 @@ namespace MoLanRelay
                     return false;
                 }
 
+                // 上一次加入还没收起的面板先隐藏/移除，避免快速重进时叠一层
+                JoinDropOldPanel();
+
+                int gen = ++jpGeneration;
                 jpLobby = lobby;
-                jpPanel = null; jpTitle = null; jpHint = null; jpStatus = null; jpBar = null;
                 jpSent = false;
+                jpLastOk = false;
                 jpRunning = true;
                 jpStartedAt = DateTime.Now;
                 jpDoneAt = DateTime.MinValue;
@@ -7928,44 +7990,22 @@ namespace MoLanRelay
 
                 Thread t = new Thread(delegate()
                 {
-                    try
+                    string err;
+                    string h = JoinComputeHash(lobby, fhcType, out err);
+                    lock (jpGate)
                     {
-                        object fhc = Activator.CreateInstance(fhcType);
-                        // MO 客户端 2.6.10.3 的签名是 CalculateHashes(List<GameMode>)；
-                        // 上游源码则是无参 CalculateHashes()，两种都兼容。
-                        MethodInfo calc = null;
-                        foreach (MethodInfo mi in fhcType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                        {
-                            if (mi.Name != "CalculateHashes") continue;
-                            calc = mi;
-                            if (mi.GetParameters().Length == 1) break;
-                        }
-                        if (calc == null) throw new MissingMethodException("CalculateHashes");
-                        int calcParams = calc.GetParameters().Length;
-                        if (calcParams == 0)
-                            calc.Invoke(fhc, null);
-                        else if (calcParams == 1)
-                            calc.Invoke(fhc, new object[] { GetMember(lobby, "GameModes") });
-                        else
-                            throw new MissingMethodException("CalculateHashes/" + calcParams);
-                        MethodInfo get = FindMethod(fhcType, "GetCompleteHash", 0);
-                        if (get == null) throw new MissingMethodException("GetCompleteHash");
-                        string h = Convert.ToString(get.Invoke(fhc, null)) ?? "";
-                        lock (jpGate)
+                        if (gen != jpGeneration) return;      // 已经开始了新的加入流程
+                        if (h != null)
                         {
                             jpHash = h;
                             jpHashOk = true;
-                            jpHashDone = true;
                         }
-                    }
-                    catch (Exception ex)
-                    {
-                        lock (jpGate)
+                        else
                         {
-                            jpError = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
+                            jpError = err ?? "未知错误";
                             jpHashOk = false;
-                            jpHashDone = true;
                         }
+                        jpHashDone = true;
                     }
                 });
                 t.IsBackground = true;
@@ -8002,12 +8042,49 @@ namespace MoLanRelay
                 {
                     jpSent = true;
                     jpDoneAt = DateTime.Now;
+
+                    // 后台失败时在 UI 线程同步重试一次，避免个别环境/异常下客机永远卡在未认证
+                    if (!ok)
+                    {
+                        Type retryType = FindType("DTAClient.Online.FileHashCalculator");
+                        if (retryType == null)
+                        {
+                            try { retryType = lobby.GetType().Assembly.GetType("DTAClient.Online.FileHashCalculator"); } catch { }
+                        }
+                        if (retryType != null)
+                        {
+                            string retryErr;
+                            string retryHash = JoinComputeHash(lobby, retryType, out retryErr);
+                            if (retryHash != null)
+                            {
+                                ok = true;
+                                hash = retryHash;
+                                lock (jpGate)
+                                {
+                                    if (jpHashDone)
+                                    {
+                                        jpHash = retryHash;
+                                        jpHashOk = true;
+                                    }
+                                }
+                                Log("joinprogress: 后台校验失败，主线程同步重试成功");
+                            }
+                            else
+                            {
+                                err = retryErr ?? err;
+                            }
+                        }
+                    }
+
+                    jpLastOk = ok;
+
                     if (ok)
                     {
                         try
                         {
                             MethodInfo send = FindMethod(lobby.GetType(), "SendMessageToHost", 1);
-                            if (send != null) send.Invoke(lobby, new object[] { "FHASH " + hash });
+                            if (send == null) throw new MissingMethodException("SendMessageToHost");
+                            send.Invoke(lobby, new object[] { "FHASH " + hash });
                         }
                         catch (Exception ex) { Log("joinprogress: 发送 FHASH 失败: " + ex.Message); }
                         try { CallMethod(lobby, "ResetAutoReadyCheckbox"); } catch { }
@@ -8028,7 +8105,8 @@ namespace MoLanRelay
 
                 if (done)
                 {
-                    if ((DateTime.Now - jpDoneAt).TotalMilliseconds > 600)
+                    int hideMs = jpLastOk ? 600 : 2500;
+                    if ((DateTime.Now - jpDoneAt).TotalMilliseconds > hideMs)
                     {
                         if (jpPanel != null) { try { SetMember(jpPanel, "Visible", false); } catch { } }
                         jpRunning = false;
