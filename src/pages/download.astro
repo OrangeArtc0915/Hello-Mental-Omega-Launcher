@@ -29,6 +29,8 @@ const faqHref = url("/faq/");
 const changelogHref = url("/changelog/");
 const docsHref = url("/docs/");
 const iconSrc = url("/brand/app-icon.png");
+const nostalgiaRepoHref =
+	"https://github.com/OrangeArtc0915/Hello-Mental-Omega-Launcher-old";
 
 const screenshots = [
 	{ src: url("/brand/screenshots/home.png"), alt: "HMOL 主页界面" },
@@ -177,10 +179,18 @@ const installSteps = [
 				>
 					从 Gitee 下载（国内推荐）
 				</a>
+				<a
+					href={nostalgiaRepoHref}
+					target="_blank"
+					rel="noopener"
+					class="inline-flex items-center gap-2 rounded-lg px-6 h-12 font-bold border border-dashed border-black/15 dark:border-white/20 text-black/65 dark:text-white/70 hover:border-[var(--primary)] hover:text-[var(--primary)] transition"
+				>
+					怀旧版
+				</a>
 			</div>
 			<p class="text-sm text-black/45 dark:text-white/65 mb-10">
-				两个按钮分别指向 GitHub 的「releases/latest」（最新版页面）与 Gitee
-				的发行版列表页，不绑定任何具体版本标签，因此永远落在当前最新发行版上。
+				前两个按钮分别指向 GitHub 的「releases/latest」（最新版页面）与 Gitee
+				的发行版列表页，不绑定任何具体版本标签，因此永远落在当前最新发行版上；「怀旧版」指向早期版本的归档仓库。
 			</p>
 
 			<!-- 发行信息 -->
