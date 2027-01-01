@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using HMOL.App.Controls;
+using HMOL.App.Services;
 using HMOL.Core.App;
 using HMOL.Core.Games;
 using HMOL.Core.Instances;
@@ -45,6 +46,7 @@ public partial class InstanceEditorWindow : Window
     public InstanceEditorWindow(GameInstance? instance = null)
     {
         InitializeComponent();
+        WindowScreenFit.Fit(this);
 
         _editingId = instance?.Id;
         var isEdit = instance is not null;

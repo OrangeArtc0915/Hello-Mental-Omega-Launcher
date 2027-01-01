@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using HMOL.App.Controls;
+using HMOL.App.Services;
 using HMOL.Core.App;
 using HMOL.Core.Games;
 using HMOL.Core.Instances;
@@ -63,6 +64,7 @@ public partial class ConfigWizardWindow : Window
     public ConfigWizardWindow()
     {
         InitializeComponent();
+        WindowScreenFit.Fit(this);
 
         Card.Title = Loc.T("配置向导");
 

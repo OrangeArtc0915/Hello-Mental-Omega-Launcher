@@ -5,7 +5,7 @@
 
 官网 / 文档：<https://orangeartc0915.github.io/Hello-Mental-Omega-Launcher/>
 
-> 版本：v2.3.1 · 更新日期：2027-01-01
+> 版本：v2.3.2 · 更新日期：2027-01-01
 
 - 作者：mmm
 - 许可：[PolyForm Noncommercial License 1.0.0](LICENSE) —— 免费，可自由用于一切**非商业**用途；禁止商用，并要求署名与许可随作品传播

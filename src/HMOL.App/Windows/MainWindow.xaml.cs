@@ -120,6 +120,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        WindowScreenFit.Fit(this);
         ApplySavedWindowPlacement();
         _ready = true;
 
@@ -253,29 +254,45 @@ public partial class MainWindow : Window
             placement.Width > 10000 || placement.Height > 10000)
             return;
 
+        var platformArea = WindowScreenFit.WorkArea;
+        var maxWidth = Math.Max(MinWidth, platformArea.Width - 16);
+        var maxHeight = Math.Max(MinHeight, platformArea.Height - 16);
+        var width = Math.Min(placement.Width, maxWidth);
+        var height = Math.Min(placement.Height, maxHeight);
+
         var virtualLeft = SystemParameters.VirtualScreenLeft;
         var virtualTop = SystemParameters.VirtualScreenTop;
         var virtualRight = virtualLeft + SystemParameters.VirtualScreenWidth;
         var virtualBottom = virtualTop + SystemParameters.VirtualScreenHeight;
         const double minVisible = 120;
 
-        var visible = placement.Left + placement.Width >= virtualLeft + minVisible &&
+        var visible = placement.Left + width >= virtualLeft + minVisible &&
                       placement.Left <= virtualRight - minVisible &&
-                      placement.Top + placement.Height >= virtualTop + minVisible &&
+                      placement.Top + height >= virtualTop + minVisible &&
                       placement.Top <= virtualBottom - minVisible;
 
         if (!visible)
         {
-            Width = placement.Width;
-            Height = placement.Height;
+            Width = width;
+            Height = height;
             return;
         }
 
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = placement.Left;
         Top = placement.Top;
-        Width = placement.Width;
-        Height = placement.Height;
+        Width = width;
+        Height = height;
+
+        // 之前在高分辨率屏幕保存的大窗口挪到低分辨率屏幕时，保持在主屏可见范围内
+        var overlapsPrimary =
+            Left < platformArea.Right && Left + width > platformArea.Left &&
+            Top < platformArea.Bottom && Top + height > platformArea.Top;
+        if (overlapsPrimary)
+        {
+            Left = Math.Clamp(Left, platformArea.Left, Math.Max(platformArea.Left, platformArea.Right - width));
+            Top = Math.Clamp(Top, platformArea.Top, Math.Max(platformArea.Top, platformArea.Bottom - height));
+        }
 
         if (placement.Maximized) WindowState = WindowState.Maximized;
     }

@@ -1,4 +1,5 @@
 using System.Windows;
+using HMOL.App.Services;
 
 namespace HMOL.App.Windows;
 
@@ -11,6 +12,7 @@ public partial class TutorialWindow : Window
     public TutorialWindow()
     {
         InitializeComponent();
+        WindowScreenFit.Fit(this);
 
         // 默认选中第一项并显示第一节（设置 IsChecked 会触发 OnSectionChecked）。
         NavHowToUse.IsChecked = true;

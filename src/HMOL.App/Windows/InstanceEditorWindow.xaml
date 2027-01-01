@@ -15,7 +15,18 @@
         SnapsToDevicePixels="True">
 
     <c:SurfaceCard x:Name="Card" Padding="0" UseShadow="False">
-        <StackPanel Margin="16,12,16,16">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 表单内容可滚动：低分辨率 / 高 DPI 下窗口不会把底部按钮和字段挤出屏幕 -->
+            <ScrollViewer x:Name="ScrollForm"
+                          Grid.Row="0"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="16,12,16,10">
 
             <!-- 从模板开始（仅新建时显示） -->
             <StackPanel x:Name="PanTemplate" Margin="0,0,0,14" Visibility="Collapsed">
@@ -290,22 +301,30 @@
                        TextWrapping="Wrap"
                        Text="{loc:T '心灵终结目录需含 Mental_Omega 子目录或特征主程序；原版 / 尤复需有对应主程序（原版：ra2.exe / game.exe；尤复：ra2md.exe / gamemd.exe）；其它红警 Mod 请手动指定主程序，指定后对目录不再作要求。'}" />
 
-            <StackPanel Margin="0,16,0,0"
-                        HorizontalAlignment="Right"
-                        Orientation="Horizontal">
-                <c:OutlineButton Width="88"
-                                 Height="34"
-                                 Content="{loc:T '取消'}"
-                                 Click="OnCancelClick" />
-                <c:OutlineButton x:Name="BtnSave"
-                                 Width="88"
-                                 Height="34"
-                                 Margin="8,0,0,0"
-                                 Content="{loc:T '保存'}"
-                                 IsEnabled="False"
-                                 Tone="Solid"
-                                 Click="OnSaveClick" />
-            </StackPanel>
-        </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 底部按钮固定，不随表单滚动 -->
+            <Border Grid.Row="1"
+                    BorderBrush="{DynamicResource Border.Default}"
+                    BorderThickness="0,1,0,0">
+                <StackPanel Margin="16,10,16,14"
+                            HorizontalAlignment="Right"
+                            Orientation="Horizontal">
+                    <c:OutlineButton Width="88"
+                                     Height="34"
+                                     Content="{loc:T '取消'}"
+                                     Click="OnCancelClick" />
+                    <c:OutlineButton x:Name="BtnSave"
+                                     Width="88"
+                                     Height="34"
+                                     Margin="8,0,0,0"
+                                     Content="{loc:T '保存'}"
+                                     IsEnabled="False"
+                                     Tone="Solid"
+                                     Click="OnSaveClick" />
+                </StackPanel>
+            </Border>
+        </Grid>
     </c:SurfaceCard>
 </Window>

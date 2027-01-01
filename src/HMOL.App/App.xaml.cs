@@ -747,5 +747,8 @@ public partial class App : Application
         if (window.AllowsTransparency) return;
 
         if (Application.Current?.TryFindResource("DialogWindow") is Style shell) window.Style = shell;
+
+        // 低分辨率 / 高 DPI 兜底：所有对话框限制在屏幕工作区内，超出时自动收进并重新居中
+        WindowScreenFit.FitAndRecenter(window);
     }
 }
