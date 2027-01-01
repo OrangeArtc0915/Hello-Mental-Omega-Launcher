@@ -48,7 +48,7 @@ namespace MoLanRelay
         // 每次改动都改这个号：日志开头的 "MoLanRelay vX" 就是它。
         // 三台机器版本不一致会导致"有的能收不能发"这类诡异现象，先看这个号。
         // 语义化版本 vX.Y.Z，主菜单右下角显示的也是它。
-        public const string Version = "0.20.0";
+        public const string Version = "0.20.1";
         const int MaxPeers = 8;
 
         class Peer
@@ -7931,9 +7931,23 @@ namespace MoLanRelay
                     try
                     {
                         object fhc = Activator.CreateInstance(fhcType);
-                        MethodInfo calc = FindMethod(fhcType, "CalculateHashes", 0);
+                        // MO 客户端 2.6.10.3 的签名是 CalculateHashes(List<GameMode>)；
+                        // 上游源码则是无参 CalculateHashes()，两种都兼容。
+                        MethodInfo calc = null;
+                        foreach (MethodInfo mi in fhcType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                        {
+                            if (mi.Name != "CalculateHashes") continue;
+                            calc = mi;
+                            if (mi.GetParameters().Length == 1) break;
+                        }
                         if (calc == null) throw new MissingMethodException("CalculateHashes");
-                        calc.Invoke(fhc, null);
+                        int calcParams = calc.GetParameters().Length;
+                        if (calcParams == 0)
+                            calc.Invoke(fhc, null);
+                        else if (calcParams == 1)
+                            calc.Invoke(fhc, new object[] { GetMember(lobby, "GameModes") });
+                        else
+                            throw new MissingMethodException("CalculateHashes/" + calcParams);
                         MethodInfo get = FindMethod(fhcType, "GetCompleteHash", 0);
                         if (get == null) throw new MissingMethodException("GetCompleteHash");
                         string h = Convert.ToString(get.Invoke(fhc, null)) ?? "";
